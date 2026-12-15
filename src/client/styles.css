@@ -1,0 +1,21 @@
+@import '@fontsource-variable/schibsted-grotesk';
+@import '@fontsource/dm-mono';
+@import 'tailwindcss' source('.');
+
+@theme {
+  --color-night: #030406;
+  --color-ink: #e9edf5;
+  --color-muted: #848da1;
+  --color-accent: #7ea2ff;
+  --color-line: #1c2230;
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --font-mono: 'DM Mono', monospace;
+}
+
+@layer base {
+  body {
+    background: var(--color-night);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+}
