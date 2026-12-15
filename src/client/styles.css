@@ -19,3 +19,49 @@
     font-family: var(--font-sans);
   }
 }
+
+@keyframes rise {
+  from {
+    transform: translateY(105%);
+  }
+}
+
+.line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.08em;
+}
+
+.line > span {
+  display: block;
+  animation: rise 1s cubic-bezier(0.16, 0.84, 0.24, 1) both;
+}
+
+.line + .line > span {
+  animation-delay: 0.1s;
+}
+
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.8s,
+    transform 0.8s cubic-bezier(0.16, 0.84, 0.24, 1);
+}
+
+.reveal[data-visible='true'] {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .line > span {
+    animation: none;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
