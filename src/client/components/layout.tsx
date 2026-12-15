@@ -1,4 +1,5 @@
 import { Outlet } from 'react-router'
+import { CookieNotice } from './cookie-notice'
 import { Footer } from './footer'
 import { Header } from './header'
 import { ScrollToTop } from './scroll-to-top'
@@ -13,5 +14,6 @@ export const Layout = () => (
       <Outlet />
     </main>
     <Footer />
+    <CookieNotice />
   </div>
 )
