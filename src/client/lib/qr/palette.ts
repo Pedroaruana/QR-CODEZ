@@ -6,11 +6,14 @@ export type Palette = {
   light: Rgb
 }
 
-export const DEFAULT_PALETTE: Palette = {
-  dark: [13, 20, 43],
-  accent: [26, 48, 107],
-  light: [235, 240, 252],
-}
+export const PALETTES = {
+  ink: { dark: [13, 20, 43], accent: [26, 48, 107], light: [235, 240, 252] },
+  forest: { dark: [18, 51, 33], accent: [8, 28, 20], light: [235, 242, 224] },
+  ember: { dark: [115, 23, 15], accent: [61, 8, 13], light: [252, 237, 219] },
+  graphite: { dark: [18, 18, 20], accent: [0, 0, 0], light: [242, 242, 242] },
+} satisfies Record<string, Palette>
+
+export const DEFAULT_PALETTE: Palette = PALETTES.ink
 
 export const luma = ([r, g, b]: Rgb) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
 

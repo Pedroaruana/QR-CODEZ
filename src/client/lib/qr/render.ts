@@ -11,7 +11,10 @@ export type PhotoPixels = {
   data: Uint8ClampedArray
 }
 
+export type Shape = 'square' | 'dot'
+
 type RenderOptions = {
+  shape?: Shape
   scale?: number
   palette?: Palette
   photo?: PhotoPixels
@@ -20,6 +23,13 @@ type RenderOptions = {
 // thinner than the usual 4 modules so the code has no big white frame around it
 const MARGIN = 1
 const CORNER = 1.5
+const DOT_RADIUS = 0.52
+
+type ModuleStyle = {
+  color: Rgb
+  light: Rgb
+  dot: boolean
+}
 
 const noise = (col: number, row: number) => {
   const value = Math.sin(col * 12.9898 + row * 78.233) * 43758.5453
@@ -30,7 +40,7 @@ const isFinder = (matrix: Matrix, col: number, row: number) =>
   (col < 7 && row < 7) || (col >= matrix.size - 7 && row < 7) || (col < 7 && row >= matrix.size - 7)
 
 export const renderCode = (matrix: Matrix, options: RenderOptions = {}): CodeImage => {
-  const { scale = 12, palette = DEFAULT_PALETTE, photo } = options
+  const { scale = 12, palette = DEFAULT_PALETTE, photo, shape = 'square' } = options
   const modules = matrix.size + MARGIN * 2
   const width = modules * scale
   const data = new Uint8ClampedArray(width * width * 4)
@@ -45,24 +55,36 @@ export const renderCode = (matrix: Matrix, options: RenderOptions = {}): CodeIma
     return [photo.data[at] ?? 0, photo.data[at + 1] ?? 0, photo.data[at + 2] ?? 0]
   }
 
-  const moduleColor = (x: number, y: number): Rgb => {
+  const moduleStyle = (x: number, y: number): ModuleStyle => {
     const col = x - MARGIN
     const row = y - MARGIN
     const local = localColor(x, y)
+    const light = local ? mix(palette.light, lighten(local, 0.86), 0.22) : palette.light
     const inside = col >= 0 && row >= 0 && col < matrix.size && row < matrix.size
 
-    if (!inside || !matrix.isDark(row, col)) {
-      return local ? mix(palette.light, lighten(local, 0.86), 0.22) : palette.light
-    }
-
-    if (isFinder(matrix, col, row)) return palette.accent
+    if (!inside || !matrix.isDark(row, col)) return { color: light, light, dot: false }
+    if (isFinder(matrix, col, row)) return { color: palette.accent, light, dot: false }
 
     const shade = scaleColor(palette.dark, 0.68 + noise(x, y) * 0.55)
+    const color = darken(local ? mix(shade, darken(local, 0.26), 0.22) : shade, 0.34)
 
-    return darken(local ? mix(shade, darken(local, 0.26), 0.22) : shade, 0.34)
+    // dots cover less area, so they need to be a bit darker to still be read
+    return shape === 'dot' ? { color: darken(color, 0.22), light, dot: true } : { color, light, dot: false }
   }
 
-  const colors = Array.from({ length: modules * modules }, (_, i) => moduleColor(i % modules, Math.floor(i / modules)))
+  const styles = Array.from({ length: modules * modules }, (_, i) => moduleStyle(i % modules, Math.floor(i / modules)))
+
+  const pixelColor = (x: number, y: number) => {
+    const style = styles[Math.floor(y / scale) * modules + Math.floor(x / scale)]
+
+    if (!style) return palette.light
+    if (!style.dot) return style.color
+
+    const distance = Math.hypot((x % scale) + 0.5 - scale / 2, (y % scale) + 0.5 - scale / 2)
+    const coverage = Math.min(1, Math.max(0, DOT_RADIUS * scale - distance + 0.5))
+
+    return mix(style.light, style.color, coverage)
+  }
   const radius = CORNER * scale
 
   const cornerAlpha = (x: number, y: number) => {
@@ -73,9 +95,7 @@ export const renderCode = (matrix: Matrix, options: RenderOptions = {}): CodeIma
 
   for (let y = 0; y < width; y++) {
     for (let x = 0; x < width; x++) {
-      const color = colors[Math.floor(y / scale) * modules + Math.floor(x / scale)] ?? palette.light
-
-      data.set([...color, cornerAlpha(x + 0.5, y + 0.5)], (y * width + x) * 4)
+      data.set([...pixelColor(x, y), cornerAlpha(x + 0.5, y + 0.5)], (y * width + x) * 4)
     }
   }
 
