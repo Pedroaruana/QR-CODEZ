@@ -13,8 +13,16 @@ export const Hero = () => (
     <p className="mb-8 max-w-[34ch] text-[#b8bfce]">
       Envie uma foto. Ela ganha profundidade, ganha movimento e se desmonta num QR code nas cores dela.
     </p>
-    <Link to="/como-funciona" className="w-fit border-b border-accent pb-0.5 transition-colors hover:text-accent">
-      Ver como funciona
-    </Link>
+    <div className="flex flex-wrap items-center gap-6">
+      <Link
+        to="/codigo"
+        className="rounded-xs bg-ink px-6 py-3 font-medium text-night transition-colors hover:bg-white"
+      >
+        Criar um código
+      </Link>
+      <Link to="/como-funciona" className="border-b border-accent pb-0.5 transition-colors hover:text-accent">
+        Ver como funciona
+      </Link>
+    </div>
   </section>
 )
