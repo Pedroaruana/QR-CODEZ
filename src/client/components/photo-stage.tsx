@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react'
+import { CUTOUT_SIZE, prepareCutout } from '../lib/photo/cutout'
 import { loadSquarePhoto } from '../lib/photo/load'
 import { createModelClient, type ModelClient } from '../lib/photo/models'
 import { pixelsOf } from '../lib/photo/pixels'
@@ -7,6 +8,8 @@ import { createMatrix } from '../lib/qr/matrix'
 import { createScene, type Scene } from '../lib/scene/scene'
 
 const DEPTH_SIZE = 518
+const CUTOUT_INPUT_SIZE = 1024
+const MODEL_NAMES = { depth: 'profundidade', cutout: 'recorte' }
 
 const supportsWebgl = () => Boolean(document.createElement('canvas').getContext('webgl2'))
 
@@ -34,7 +37,9 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     if (!canvas || !stage || !supported) return
 
     sceneRef.current = createScene(canvas, stage)
-    modelsRef.current = createModelClient((_, percent) => setMessage(`Baixando o modelo de profundidade ${percent}%`))
+    modelsRef.current = createModelClient((kind, percent) =>
+      setMessage(`Baixando o modelo de ${MODEL_NAMES[kind]} ${percent}%`),
+    )
 
     return () => {
       sceneRef.current?.dispose()
@@ -70,17 +75,39 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     setHasPhoto(true)
     setMessage('Lendo a profundidade da foto')
 
-    try {
-      const depth = await modelsRef.current?.run('depth', pixelsOf(photo, DEPTH_SIZE), DEPTH_SIZE)
+    const models = modelsRef.current
 
-      if (token !== photoToken.current || !depth) return
+    if (!models) return
 
-      sceneRef.current?.setRelief(reliefFromDepth(depth.data, depth.width, depth.height))
-      setMessage('')
-    } catch (error) {
-      console.error('could not read the depth', error)
-      if (token === photoToken.current) setMessage('Sem o modelo de profundidade, a foto fica sem o 3D.')
-    }
+    const reading = models
+      .run('depth', pixelsOf(photo, DEPTH_SIZE), DEPTH_SIZE)
+      .then(depth => {
+        if (token !== photoToken.current) return
+
+        sceneRef.current?.setRelief(reliefFromDepth(depth.data, depth.width, depth.height))
+        setMessage('Recortando o assunto')
+      })
+      .catch(error => {
+        console.error('could not read the depth', error)
+        if (token === photoToken.current) setMessage('Sem o modelo de profundidade, a foto fica sem o 3D.')
+      })
+
+    const cutting = models
+      .run('cutout', pixelsOf(photo, CUTOUT_INPUT_SIZE), CUTOUT_INPUT_SIZE)
+      .then(result => {
+        if (token !== photoToken.current) return
+
+        const cutout = prepareCutout(pixelsOf(photo, CUTOUT_SIZE), result.data, result.width, result.height)
+
+        sceneRef.current?.setCutout(cutout)
+        setMessage(cutout ? '' : 'Não achei um assunto claro nesta foto, então usei só a profundidade.')
+      })
+      .catch(error => {
+        console.error('could not cut the subject', error)
+        if (token === photoToken.current) setMessage('Sem o modelo de recorte, a foto fica só com profundidade.')
+      })
+
+    await Promise.all([reading, cutting])
   }
 
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {

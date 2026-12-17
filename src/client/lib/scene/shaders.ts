@@ -99,9 +99,9 @@ void main() {
 
 export const PHOTO_FRAGMENT = `${HEADER}
 uniform int uColumns;
-uniform float uBlend, uPulse;
-uniform vec2 uBody, uView, uLightDir;
-uniform sampler2D uDepth;
+uniform float uBlend, uPulse, uCutout;
+uniform vec2 uBody, uView, uLightDir, uBase;
+uniform sampler2D uDepth, uMask, uPlate;
 in vec2 vUv;
 in float vZ, vFlip;
 flat in vec2 vCell;
@@ -110,6 +110,23 @@ out vec4 color;
 ${CODE_COLOR}
 
 float depthAt(vec2 uv) { return mix(0.5, textureLod(uDepth, uv, 0.0).r, uBlend); }
+
+// the subject steps forward a little while the rest of the photo stays behind it
+vec3 lifted() {
+  vec2 front = uBase + (vUv - uBase) / (1.035 + uPulse * 0.25) + uView * 0.28;
+  vec2 dx = dFdx(vUv), dy = dFdy(vUv);
+  float cut = textureGrad(uMask, front, dx, dy).r;
+  float inside = step(0.0, front.x) * step(front.x, 1.0) * step(0.0, front.y) * step(front.y, 1.0);
+  float subject = smoothstep(0.32, 0.68, cut) * inside;
+
+  vec2 behind = 0.5 + (vUv - 0.5) * 0.97 - uView * 0.1;
+  vec3 plate = textureGrad(uPlate, behind, dx, dy).rgb;
+  float shade = textureLod(uMask, front + uLightDir * 0.045, 3.2).r;
+  plate *= 0.94 * (1.0 - shade * 0.34);
+
+  vec3 photo = textureGrad(uPhoto, front, dx, dy).rgb;
+  return mix(plate, photo * 1.02, subject);
+}
 
 void main() {
   float turned = smoothstep(0.3, 0.75, vFlip);
@@ -131,6 +148,7 @@ void main() {
     float shadow = smoothstep(0.08, 0.5, beside - near);
     float tone = mix(1.0, mix(0.86, 1.05, smoothstep(0.1, 0.9, near)), uBlend);
     vec3 scene = photo * tone * (1.0 - shadow * 0.3 * uBlend);
+    if (uCutout > 0.0) scene = mix(scene, lifted(), uCutout);
 
     color = vec4(mix(scene, codeColorAt(vUv), turned), 1.0);
     return;

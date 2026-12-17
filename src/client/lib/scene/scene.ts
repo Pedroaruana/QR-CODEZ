@@ -1,5 +1,6 @@
 import { paletteFromPixels, type Palette } from '../qr/palette'
 import type { Matrix } from '../qr/matrix'
+import { CUTOUT_SIZE, type Cutout } from '../photo/cutout'
 import { pixelsOf } from '../photo/pixels'
 import { RELIEF_SIZE, type Relief } from '../photo/relief'
 import { createProgram, createTexture } from './gl'
@@ -27,6 +28,7 @@ export type CodeStyle = {
 export type Scene = {
   setPhoto: (photo: HTMLCanvasElement) => void
   setRelief: (relief: Relief) => void
+  setCutout: (cutout: Cutout | null) => void
   setCode: (matrix: Matrix) => void
   setCodeStyle: (style: CodeStyle) => void
   toggleCode: (point?: [number, number]) => void
@@ -51,6 +53,8 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
   const photoTexture = createTexture(gl, 0)
   const codeTexture = createTexture(gl, 1)
   const depthTexture = createTexture(gl, 2)
+  const maskTexture = createTexture(gl, 4)
+  const plateTexture = createTexture(gl, 5)
 
   let hasPhoto = false
   let grid = 0
@@ -62,6 +66,8 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
   let origin: [number, number] = [0.5, 0.5]
   let birth = 1
   let blend = 0
+  let cutout: Cutout | null = null
+  let cutoutAmount = 0
   let body: [number, number] = [0.5, 0.6]
   let time = 0
   let last = performance.now()
@@ -170,6 +176,10 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     const tooFar = Math.max(1, Math.hypot(viewX, viewY) / 0.07)
 
     gl.uniform1i(photoProgram.uniform('uDepth'), 2)
+    gl.uniform1i(photoProgram.uniform('uMask'), 4)
+    gl.uniform1i(photoProgram.uniform('uPlate'), 5)
+    gl.uniform1f(photoProgram.uniform('uCutout'), cutout ? smooth(cutoutAmount) : 0)
+    gl.uniform2f(photoProgram.uniform('uBase'), ...(cutout?.anchor ?? [0.5, 0.5]))
     gl.uniform1f(photoProgram.uniform('uBlend'), smooth(blend))
     gl.uniform2f(photoProgram.uniform('uBody'), ...body)
     gl.uniform2f(photoProgram.uniform('uView'), (viewX / tooFar) * rest, (viewY / tooFar) * rest)
@@ -203,6 +213,7 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     camera.pitch += (view.pitch + swayY - camera.y * 0.13 - camera.pitch) * ease
     birth = Math.min(1, birth + dt / 2)
     blend = Math.min(1, blend + dt / 1.6)
+    if (cutout) cutoutAmount = reducedMotion ? 1 : Math.min(1, cutoutAmount + dt / 1.4)
 
     draw()
   }
@@ -220,6 +231,8 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       hasPhoto = true
       flip = flipTarget = 0
       birth = reducedMotion ? 1 : 0
+      cutout = null
+      cutoutAmount = 0
     },
     setRelief: relief => {
       gl.activeTexture(gl.TEXTURE2)
@@ -229,6 +242,28 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       body = relief.body
       blend = reducedMotion ? 1 : 0
+    },
+    setCutout: next => {
+      cutout = next
+      cutoutAmount = 0
+
+      if (!next) return
+
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.activeTexture(gl.TEXTURE4)
+      gl.bindTexture(gl.TEXTURE_2D, maskTexture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, CUTOUT_SIZE, CUTOUT_SIZE, 0, gl.RED, gl.UNSIGNED_BYTE, next.mask)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+
+      gl.activeTexture(gl.TEXTURE5)
+      gl.bindTexture(gl.TEXTURE_2D, plateTexture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, CUTOUT_SIZE, CUTOUT_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, next.plate)
+      gl.generateMipmap(gl.TEXTURE_2D)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     },
     setCode: matrix => {
       grid = matrix.size + CODE_MARGIN * 2
@@ -270,6 +305,8 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       gl.deleteTexture(photoTexture)
       gl.deleteTexture(codeTexture)
       gl.deleteTexture(depthTexture)
+      gl.deleteTexture(maskTexture)
+      gl.deleteTexture(plateTexture)
       for (const { program } of [photoProgram, planeProgram, haloProgram, dustProgram]) gl.deleteProgram(program)
     },
   }
