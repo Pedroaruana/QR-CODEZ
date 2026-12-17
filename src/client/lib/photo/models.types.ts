@@ -1,4 +1,4 @@
-export type ModelKind = 'depth'
+export type ModelKind = 'depth' | 'cutout'
 
 export type ModelRequest = {
   id: number
