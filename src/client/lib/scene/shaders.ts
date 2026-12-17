@@ -99,9 +99,9 @@ void main() {
 
 export const PHOTO_FRAGMENT = `${HEADER}
 uniform int uColumns;
-uniform float uBlend, uPulse, uCutout;
+uniform float uBlend, uPulse, uCutout, uTime, uMotion;
 uniform vec2 uBody, uView, uLightDir, uBase;
-uniform sampler2D uDepth, uMask, uPlate;
+uniform sampler2D uDepth, uMask, uPlate, uLife;
 in vec2 vUv;
 in float vZ, vFlip;
 flat in vec2 vCell;
@@ -111,15 +111,36 @@ ${CODE_COLOR}
 
 float depthAt(vec2 uv) { return mix(0.5, textureLod(uDepth, uv, 0.0).r, uBlend); }
 
+float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + 1.0), f.x), f.y);
+}
+
+// leaves sway with the wind gusts and the subject breathes, both only inside the photo
+vec2 living(vec2 uv) {
+  vec4 m = textureLod(uLife, uv, 0.0);
+  float gust = smoothstep(0.25, 0.8, noise(vec2(uv.x * 2.2 - uTime * 0.6, uv.y * 2.0 + uTime * 0.05)));
+  float phase = noise(uv * 9.0) * 6.2831;
+  vec2 d = vec2(0.0);
+  d.x += sin(uTime * 1.9 + phase + uv.y * 7.0) * 0.005 * m.r * (0.35 + gust);
+  d.y += sin(uTime * 1.5 + phase * 1.3) * 0.002 * m.r * (0.35 + gust);
+  d -= (uv - uBody) * m.g * sin(uTime * 1.7) * 0.004;
+  return uv + d * uMotion;
+}
+
 // the subject steps forward a little while the rest of the photo stays behind it
 vec3 lifted() {
-  vec2 front = uBase + (vUv - uBase) / (1.035 + uPulse * 0.25) + uView * 0.28;
+  float breath = sin(uTime * 1.7) * 0.005 * uMotion;
+  vec2 front = uBase + (vUv - uBase) / (1.035 + uPulse * 0.25 + breath) + uView * 0.28;
   vec2 dx = dFdx(vUv), dy = dFdy(vUv);
   float cut = textureGrad(uMask, front, dx, dy).r;
   float inside = step(0.0, front.x) * step(front.x, 1.0) * step(0.0, front.y) * step(front.y, 1.0);
   float subject = smoothstep(0.32, 0.68, cut) * inside;
 
-  vec2 behind = 0.5 + (vUv - 0.5) * 0.97 - uView * 0.1;
+  vec2 behind = 0.5 + (living(vUv) - 0.5) * 0.97 - uView * 0.1;
   vec3 plate = textureGrad(uPlate, behind, dx, dy).rgb;
   float shade = textureLod(uMask, front + uLightDir * 0.045, 3.2).r;
   plate *= 0.94 * (1.0 - shade * 0.34);
@@ -133,7 +154,7 @@ void main() {
   if (turned > 0.5 && outsideCorner(vUv)) discard;
 
   if (vFace == 0) {
-    vec2 point = 0.5 + (vUv - 0.5) * 0.93;
+    vec2 point = living(0.5 + (vUv - 0.5) * 0.93);
     vec2 where = point;
     for (int i = 0; i < 7; i++) {
       vec2 margin = smoothstep(0.0, 0.14, point) * smoothstep(0.0, 0.14, 1.0 - point);
@@ -147,7 +168,8 @@ void main() {
     float beside = depthAt(where + uLightDir * 0.05);
     float shadow = smoothstep(0.08, 0.5, beside - near);
     float tone = mix(1.0, mix(0.86, 1.05, smoothstep(0.1, 0.9, near)), uBlend);
-    vec3 scene = photo * tone * (1.0 - shadow * 0.3 * uBlend);
+    float sun = 1.0 + (noise(vUv * 2.4 + vec2(-uTime * 0.2, uTime * 0.08)) - 0.5) * 0.07 * uMotion;
+    vec3 scene = photo * tone * sun * (1.0 - shadow * 0.3 * uBlend);
     if (uCutout > 0.0) scene = mix(scene, lifted(), uCutout);
 
     color = vec4(mix(scene, codeColorAt(vUv), turned), 1.0);
@@ -229,4 +251,54 @@ out vec4 color;
 void main() {
   float a = smoothstep(0.5, 0.0, distance(gl_PointCoord, vec2(0.5))) * vStrength * uFade;
   color = vec4(vec3(0.62, 0.75, 1.0) * a, a);
+}`
+
+export const LEAF_VERTEX = `${HEADER}
+uniform float uTime, uPoint, uYaw, uPitch, uZoom, uDrop, uCutout;
+uniform vec2 uCenter, uHalf;
+uniform sampler2D uPhoto, uDepth, uMask;
+out vec3 vColor;
+out float vAlpha, vAngle;
+
+float hash(float n) { return fract(sin(n * 78.233) * 43758.5453); }
+
+void main() {
+  float i = float(gl_VertexID);
+  float a = hash(i + 1.0), b = hash(i + 2.0), c = hash(i + 3.0), d = hash(i + 4.0);
+  float x = fract(a + uTime * (0.05 + c * 0.08)) * 2.3 - 1.15;
+  float y = fract(b - uTime * (0.015 + d * 0.05)) * 2.2 - 1.1 + sin(uTime * (0.9 + d * 1.4) + i) * 0.08;
+  vec3 m = vec3(x, y, 0.05 + c * c * 0.3);
+  m = mat3(cos(uYaw), 0, -sin(uYaw), 0, 1, 0, sin(uYaw), 0, cos(uYaw)) * m;
+  m = vec3(m.x, m.y * cos(uPitch) + m.z * sin(uPitch), -m.y * sin(uPitch) + m.z * cos(uPitch));
+  m *= uZoom;
+  m.y -= uDrop;
+  float w = 1.0 - m.z / 3.2;
+
+  // the color comes from the photo edges, so the leaves match the scene
+  vec2 corner = vec2(hash(i + 7.0) * 0.24 + step(0.5, hash(i + 9.0)) * 0.76, hash(i + 8.0) * 0.55);
+  vColor = textureLod(uPhoto, corner, 3.0).rgb * 1.2 + vec3(0.03, 0.05, 0.0);
+
+  vec2 seen = abs(m.xy) / (w * uZoom);
+  vec2 uv = vec2(x + 1.0, 1.0 - y) * 0.5;
+  float behindSubject = 1.0 - smoothstep(0.42, 0.55, textureLod(uDepth, uv, 0.0).r);
+  vAlpha = (1.0 - smoothstep(0.8, 0.95, max(seen.x, seen.y))) * 0.95 * behindSubject;
+  vAlpha *= 1.0 - uCutout * textureLod(uMask, uv, 2.0).r;
+  vAngle = uTime * (1.4 + d * 3.0) * sign(d - 0.5) + i;
+  gl_PointSize = uPoint * (7.0 + c * c * 18.0);
+  gl_Position = vec4(uCenter * w + m.xy * uHalf, -m.z * 0.2 * w, w);
+}`
+
+export const LEAF_FRAGMENT = `${HEADER}
+uniform float uFade;
+in vec3 vColor;
+in float vAlpha, vAngle;
+out vec4 color;
+
+void main() {
+  vec2 p = gl_PointCoord - 0.5;
+  p = mat2(cos(vAngle), -sin(vAngle), sin(vAngle), cos(vAngle)) * p;
+  float width = 0.2 * (1.0 - pow(abs(p.x) * 2.0, 2.0));
+  float a = smoothstep(0.0, 0.05, width - abs(p.y)) * vAlpha * uFade;
+  vec3 leaf = vColor * (p.y > 0.0 ? 1.12 : 0.82) * (1.0 - 0.3 * smoothstep(0.035, 0.0, abs(p.y)));
+  color = vec4(leaf * a, a);
 }`

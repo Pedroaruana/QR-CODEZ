@@ -9,6 +9,8 @@ import {
   DUST_VERTEX,
   HALO_FRAGMENT,
   HALO_VERTEX,
+  LEAF_FRAGMENT,
+  LEAF_VERTEX,
   PHOTO_FRAGMENT,
   PHOTO_VERTEX,
   PLANE_FRAGMENT,
@@ -16,6 +18,7 @@ import {
 } from './shaders'
 
 const DUST_COUNT = 150
+const LEAF_COUNT = 30
 const MAX_FRAME_TIME = 0.25
 const FLIP_SECONDS = 2.8
 const CODE_MARGIN = 1
@@ -50,9 +53,11 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
   const planeProgram = createProgram(gl, PLANE_VERTEX, PLANE_FRAGMENT)
   const haloProgram = createProgram(gl, HALO_VERTEX, HALO_FRAGMENT)
   const dustProgram = createProgram(gl, DUST_VERTEX, DUST_FRAGMENT)
+  const leafProgram = createProgram(gl, LEAF_VERTEX, LEAF_FRAGMENT)
   const photoTexture = createTexture(gl, 0)
   const codeTexture = createTexture(gl, 1)
   const depthTexture = createTexture(gl, 2)
+  const lifeTexture = createTexture(gl, 3)
   const maskTexture = createTexture(gl, 4)
   const plateTexture = createTexture(gl, 5)
 
@@ -68,6 +73,7 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
   let blend = 0
   let cutout: Cutout | null = null
   let cutoutAmount = 0
+  let foliage = false
   let body: [number, number] = [0.5, 0.6]
   let time = 0
   let last = performance.now()
@@ -176,6 +182,9 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     const tooFar = Math.max(1, Math.hypot(viewX, viewY) / 0.07)
 
     gl.uniform1i(photoProgram.uniform('uDepth'), 2)
+    gl.uniform1i(photoProgram.uniform('uLife'), 3)
+    gl.uniform1f(photoProgram.uniform('uTime'), time)
+    gl.uniform1f(photoProgram.uniform('uMotion'), reducedMotion ? 0 : 1)
     gl.uniform1i(photoProgram.uniform('uMask'), 4)
     gl.uniform1i(photoProgram.uniform('uPlate'), 5)
     gl.uniform1f(photoProgram.uniform('uCutout'), cutout ? smooth(cutoutAmount) : 0)
@@ -187,6 +196,27 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     gl.uniform2f(photoProgram.uniform('uLightDir'), -0.8 + camera.x * 0.5, -0.6 - camera.y * 0.3)
     applyColors(photoProgram)
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, columns * columns)
+
+    if (!foliage || reducedMotion) return
+
+    gl.enable(gl.BLEND)
+    gl.depthMask(false)
+    gl.useProgram(leafProgram.program)
+    gl.uniform2f(leafProgram.uniform('uCenter'), ...center)
+    gl.uniform2f(leafProgram.uniform('uHalf'), ...half)
+    gl.uniform1f(leafProgram.uniform('uTime'), time)
+    gl.uniform1f(leafProgram.uniform('uPoint'), (dpr * rect.width) / 560)
+    gl.uniform1f(leafProgram.uniform('uYaw'), camera.yaw * 0.6 * rest)
+    gl.uniform1f(leafProgram.uniform('uPitch'), camera.pitch * 0.6 * rest)
+    gl.uniform1f(leafProgram.uniform('uZoom'), 0.9 + 0.1 * eased)
+    gl.uniform1f(leafProgram.uniform('uDrop'), -Math.sin(time * 0.7) * 0.012 * rest)
+    gl.uniform1f(leafProgram.uniform('uCutout'), cutout ? smooth(cutoutAmount) : 0)
+    gl.uniform1f(leafProgram.uniform('uFade'), Math.max(0, 1 - eased * 3) * birth)
+    gl.uniform1i(leafProgram.uniform('uPhoto'), 0)
+    gl.uniform1i(leafProgram.uniform('uDepth'), 2)
+    gl.uniform1i(leafProgram.uniform('uMask'), 4)
+    gl.drawArrays(gl.POINTS, 0, LEAF_COUNT)
+    gl.depthMask(true)
   }
 
   const step = (now: number) => {
@@ -241,6 +271,14 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       body = relief.body
+      foliage = relief.foliage
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.activeTexture(gl.TEXTURE3)
+      gl.bindTexture(gl.TEXTURE_2D, lifeTexture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, RELIEF_SIZE, RELIEF_SIZE, 0, gl.RG, gl.UNSIGNED_BYTE, relief.life)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
       blend = reducedMotion ? 1 : 0
     },
     setCutout: next => {
@@ -305,9 +343,11 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       gl.deleteTexture(photoTexture)
       gl.deleteTexture(codeTexture)
       gl.deleteTexture(depthTexture)
+      gl.deleteTexture(lifeTexture)
       gl.deleteTexture(maskTexture)
       gl.deleteTexture(plateTexture)
-      for (const { program } of [photoProgram, planeProgram, haloProgram, dustProgram]) gl.deleteProgram(program)
+      for (const { program } of [photoProgram, planeProgram, haloProgram, dustProgram, leafProgram])
+        gl.deleteProgram(program)
     },
   }
 }
