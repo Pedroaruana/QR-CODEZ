@@ -99,6 +99,9 @@ void main() {
 
 export const PHOTO_FRAGMENT = `${HEADER}
 uniform int uColumns;
+uniform float uBlend, uPulse;
+uniform vec2 uBody, uView, uLightDir;
+uniform sampler2D uDepth;
 in vec2 vUv;
 in float vZ, vFlip;
 flat in vec2 vCell;
@@ -106,12 +109,30 @@ flat in int vFace;
 out vec4 color;
 ${CODE_COLOR}
 
+float depthAt(vec2 uv) { return mix(0.5, textureLod(uDepth, uv, 0.0).r, uBlend); }
+
 void main() {
   float turned = smoothstep(0.3, 0.75, vFlip);
   if (turned > 0.5 && outsideCorner(vUv)) discard;
 
   if (vFace == 0) {
-    color = vec4(mix(texture(uPhoto, vUv).rgb, codeColorAt(vUv), turned), 1.0);
+    vec2 point = 0.5 + (vUv - 0.5) * 0.93;
+    vec2 where = point;
+    for (int i = 0; i < 7; i++) {
+      vec2 margin = smoothstep(0.0, 0.14, point) * smoothstep(0.0, 0.14, 1.0 - point);
+      float z = (depthAt(where) - 0.5) * margin.x * margin.y;
+      vec2 target = uBody + (point - uBody) / (1.0 + uPulse * z) + uView * z;
+      where = mix(where, target, 0.6);
+    }
+
+    float near = depthAt(where);
+    vec3 photo = textureGrad(uPhoto, where, dFdx(vUv), dFdy(vUv)).rgb;
+    float beside = depthAt(where + uLightDir * 0.05);
+    float shadow = smoothstep(0.08, 0.5, beside - near);
+    float tone = mix(1.0, mix(0.86, 1.05, smoothstep(0.1, 0.9, near)), uBlend);
+    vec3 scene = photo * tone * (1.0 - shadow * 0.3 * uBlend);
+
+    color = vec4(mix(scene, codeColorAt(vUv), turned), 1.0);
     return;
   }
 
