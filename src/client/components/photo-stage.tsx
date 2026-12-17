@@ -1,16 +1,24 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react'
 import { loadSquarePhoto } from '../lib/photo/load'
+import { createMatrix } from '../lib/qr/matrix'
 import { createScene, type Scene } from '../lib/scene/scene'
 
 const supportsWebgl = () => Boolean(document.createElement('canvas').getContext('webgl2'))
 
-export const PhotoStage = () => {
+type PhotoStageProps = {
+  codeText: string
+}
+
+type Drag = { x: number; y: number; yaw: number; pitch: number; moved: boolean }
+
+export const PhotoStage = ({ codeText }: PhotoStageProps) => {
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<Scene | null>(null)
   const [supported] = useState(supportsWebgl)
   const [hasPhoto, setHasPhoto] = useState(false)
   const [message, setMessage] = useState('')
+  const dragRef = useRef<Drag | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -25,6 +33,10 @@ export const PhotoStage = () => {
       sceneRef.current = null
     }
   }, [supported])
+
+  useEffect(() => {
+    sceneRef.current?.setCode(createMatrix(codeText))
+  }, [supported, codeText])
 
   const choosePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -42,10 +54,50 @@ export const PhotoStage = () => {
     }
   }
 
+  const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const view = sceneRef.current?.view()
+
+    if (!view) return
+
+    dragRef.current = { x: event.clientX, y: event.clientY, ...view, moved: false }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+
+    if (!drag) return
+
+    const dx = event.clientX - drag.x
+    const dy = event.clientY - drag.y
+
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return
+
+    drag.moved = true
+    sceneRef.current?.setView(drag.yaw + dx * 0.008, drag.pitch - dy * 0.006)
+  }
+
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    dragRef.current = null
+
+    if (!drag || drag.moved || event.type === 'pointercancel') return
+
+    const rect = event.currentTarget.getBoundingClientRect()
+    sceneRef.current?.toggleCode([(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height])
+  }
+
   return (
     <div className="flex flex-col items-center gap-4">
       <canvas ref={canvasRef} aria-hidden="true" className="pointer-events-none fixed inset-0 -z-5 h-screen w-screen" />
-      <div ref={stageRef} className="aspect-square w-[min(82vh,55vw)] max-lg:w-[min(92vw,70vh)]">
+      <div
+        ref={stageRef}
+        onPointerDown={startDrag}
+        onPointerMove={moveDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        className="aspect-square w-[min(82vh,55vw)] touch-pan-y max-lg:w-[min(92vw,70vh)]"
+      >
         {!hasPhoto && (
           <label className="flex size-full cursor-pointer items-center justify-center border border-dashed border-accent/60 text-center transition-colors hover:bg-accent/10">
             <span className="text-lg">Escolher foto</span>

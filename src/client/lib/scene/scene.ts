@@ -1,13 +1,40 @@
+import { paletteFromPixels, type Palette } from '../qr/palette'
+import type { Matrix } from '../qr/matrix'
+import { pixelsOf } from '../photo/pixels'
 import { createProgram, createTexture } from './gl'
-import { DUST_FRAGMENT, DUST_VERTEX, HALO_FRAGMENT, HALO_VERTEX, PHOTO_FRAGMENT, PHOTO_VERTEX } from './shaders'
+import {
+  DUST_FRAGMENT,
+  DUST_VERTEX,
+  HALO_FRAGMENT,
+  HALO_VERTEX,
+  PHOTO_FRAGMENT,
+  PHOTO_VERTEX,
+  PLANE_FRAGMENT,
+  PLANE_VERTEX,
+} from './shaders'
 
 const DUST_COUNT = 150
 const MAX_FRAME_TIME = 0.25
+const FLIP_SECONDS = 2.8
+const CODE_MARGIN = 1
+
+export type CodeStyle = {
+  palette?: Palette | 'photo'
+  shape?: 'square' | 'dot'
+}
 
 export type Scene = {
   setPhoto: (photo: HTMLCanvasElement) => void
+  setCode: (matrix: Matrix) => void
+  setCodeStyle: (style: CodeStyle) => void
+  toggleCode: (point?: [number, number]) => void
+  setView: (yaw: number, pitch: number) => void
+  view: () => { yaw: number; pitch: number }
   dispose: () => void
 }
+
+const smooth = (v: number) => v * v * (3 - 2 * v)
+const toUnit = (color: readonly number[]) => color.map(v => v / 255) as [number, number, number]
 
 export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scene | null => {
   const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: true })
@@ -16,19 +43,45 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const photoProgram = createProgram(gl, PHOTO_VERTEX, PHOTO_FRAGMENT)
+  const planeProgram = createProgram(gl, PLANE_VERTEX, PLANE_FRAGMENT)
   const haloProgram = createProgram(gl, HALO_VERTEX, HALO_FRAGMENT)
   const dustProgram = createProgram(gl, DUST_VERTEX, DUST_FRAGMENT)
   const photoTexture = createTexture(gl, 0)
+  const codeTexture = createTexture(gl, 1)
 
   let hasPhoto = false
+  let grid = 0
+  let photoPalette: Palette | null = null
+  let codePalette: Palette | 'photo' = 'photo'
+  let shape = 0
+  let flip = 0
+  let flipTarget = 0
+  let origin: [number, number] = [0.5, 0.5]
+  let birth = 1
   let time = 0
   let last = performance.now()
   let frame = 0
-  let pointer = [0, 0]
+  let pointer: [number, number] = [0, 0]
+  const view = { yaw: 0, pitch: 0.06 }
   const camera = { yaw: 0, pitch: 0.06, x: 0, y: 0 }
 
   const onPointerMove = (event: PointerEvent) => {
     pointer = [(event.clientX / window.innerWidth) * 2 - 1, 1 - (event.clientY / window.innerHeight) * 2]
+  }
+
+  const applyColors = (program: typeof photoProgram) => {
+    const palette = codePalette === 'photo' ? photoPalette : codePalette
+
+    if (!palette) return
+
+    gl.uniform3f(program.uniform('uDark'), ...toUnit(palette.dark))
+    gl.uniform3f(program.uniform('uPale'), ...toUnit(palette.light))
+    gl.uniform3f(program.uniform('uAccent'), ...toUnit(palette.accent))
+    gl.uniform1f(program.uniform('uPhotoMix'), codePalette === 'photo' ? 1 : 0)
+    gl.uniform1f(program.uniform('uShape'), shape)
+    gl.uniform1i(program.uniform('uGrid'), grid)
+    gl.uniform1i(program.uniform('uPhoto'), 0)
+    gl.uniform1i(program.uniform('uCode'), 1)
   }
 
   const draw = () => {
@@ -54,14 +107,26 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       1 - ((rect.top + rect.height / 2) / window.innerHeight) * 2,
     ]
     const half: [number, number] = [rect.width / window.innerWidth, rect.height / window.innerHeight]
+    const eased = smooth(flip)
+    const rest = 1 - eased
 
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.disable(gl.DEPTH_TEST)
+
+    if (hasPhoto && grid && flip === 1) {
+      gl.useProgram(planeProgram.program)
+      gl.uniform2f(planeProgram.uniform('uCenter'), ...center)
+      gl.uniform2f(planeProgram.uniform('uHalf'), ...half)
+      applyColors(planeProgram)
+      gl.drawArrays(gl.TRIANGLES, 0, 6)
+      return
+    }
 
     gl.useProgram(haloProgram.program)
     gl.uniform2f(haloProgram.uniform('uCenter'), ...center)
     gl.uniform2f(haloProgram.uniform('uHalf'), ...half)
-    gl.uniform1f(haloProgram.uniform('uFade'), 1)
+    gl.uniform1f(haloProgram.uniform('uFade'), rest)
     gl.drawArrays(gl.TRIANGLES, 0, 6)
 
     if (!reducedMotion) {
@@ -70,22 +135,32 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       gl.uniform2f(dustProgram.uniform('uHalf'), ...half)
       gl.uniform1f(dustProgram.uniform('uTime'), time)
       gl.uniform1f(dustProgram.uniform('uPoint'), dpr)
-      gl.uniform1f(dustProgram.uniform('uFade'), 1)
+      gl.uniform1f(dustProgram.uniform('uFade'), rest)
       gl.drawArrays(gl.POINTS, 0, DUST_COUNT)
     }
 
     if (!hasPhoto) return
 
+    const ceiling = window.innerWidth < 820 ? 140 : 180
+    const columns =
+      flip === 0 && birth >= 1 ? 1 : grid ? grid * Math.max(2, Math.min(6, Math.floor(ceiling / grid))) : 1
+
     gl.disable(gl.BLEND)
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(gl.LEQUAL)
     gl.useProgram(photoProgram.program)
     gl.uniform2f(photoProgram.uniform('uCenter'), ...center)
     gl.uniform2f(photoProgram.uniform('uHalf'), ...half)
-    gl.uniform1f(photoProgram.uniform('uYaw'), camera.yaw * 0.6)
-    gl.uniform1f(photoProgram.uniform('uPitch'), camera.pitch * 0.6)
-    gl.uniform1f(photoProgram.uniform('uZoom'), 0.9)
-    gl.uniform1f(photoProgram.uniform('uDrop'), reducedMotion ? 0 : -Math.sin(time * 0.7) * 0.012)
-    gl.uniform1i(photoProgram.uniform('uPhoto'), 0)
-    gl.drawArrays(gl.TRIANGLES, 0, 6)
+    gl.uniform2f(photoProgram.uniform('uOrigin'), ...origin)
+    gl.uniform1i(photoProgram.uniform('uColumns'), columns)
+    gl.uniform1f(photoProgram.uniform('uFlip'), flip)
+    gl.uniform1f(photoProgram.uniform('uBirth'), birth)
+    gl.uniform1f(photoProgram.uniform('uYaw'), camera.yaw * 0.6 * rest)
+    gl.uniform1f(photoProgram.uniform('uPitch'), camera.pitch * 0.6 * rest)
+    gl.uniform1f(photoProgram.uniform('uZoom'), 0.9 + 0.1 * eased)
+    gl.uniform1f(photoProgram.uniform('uDrop'), reducedMotion ? 0 : -Math.sin(time * 0.7) * 0.012 * rest)
+    applyColors(photoProgram)
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, columns * columns)
   }
 
   const step = (now: number) => {
@@ -96,15 +171,21 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
 
     if (!reducedMotion) time += dt
 
+    if (flip !== flipTarget) {
+      const advance = reducedMotion ? 1 : dt / FLIP_SECONDS
+      flip = flipTarget > flip ? Math.min(flipTarget, flip + advance) : Math.max(flipTarget, flip - advance)
+    }
+
     const ease = 1 - Math.exp(-dt * 5)
-    camera.x += ((pointer[0] ?? 0) - camera.x) * ease
-    camera.y += ((pointer[1] ?? 0) - camera.y) * ease
+    camera.x += (pointer[0] - camera.x) * ease
+    camera.y += (pointer[1] - camera.y) * ease
 
     const swayX = reducedMotion ? 0 : Math.sin(time * 0.95) * 0.24
     const swayY = reducedMotion ? 0 : Math.cos(time * 0.7) * 0.1
 
-    camera.yaw += (swayX + camera.x * 0.22 - camera.yaw) * ease
-    camera.pitch += (0.06 + swayY - camera.y * 0.13 - camera.pitch) * ease
+    camera.yaw += (view.yaw + swayX + camera.x * 0.22 - camera.yaw) * ease
+    camera.pitch += (view.pitch + swayY - camera.y * 0.13 - camera.pitch) * ease
+    birth = Math.min(1, birth + dt / 2)
 
     draw()
   }
@@ -118,15 +199,51 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       gl.bindTexture(gl.TEXTURE_2D, photoTexture)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, photo)
       gl.generateMipmap(gl.TEXTURE_2D)
+      photoPalette = paletteFromPixels(pixelsOf(photo, 64))
       hasPhoto = true
+      flip = flipTarget = 0
+      birth = reducedMotion ? 1 : 0
     },
+    setCode: matrix => {
+      grid = matrix.size + CODE_MARGIN * 2
+      const data = new Uint8Array(grid * grid * 4).fill(255)
+
+      for (let y = 0; y < grid; y++) {
+        for (let x = 0; x < grid; x++) {
+          const col = x - CODE_MARGIN
+          const row = y - CODE_MARGIN
+          const inside = col >= 0 && row >= 0 && col < matrix.size && row < matrix.size
+
+          data[(y * grid + x) * 4] = inside && matrix.isDark(row, col) ? 255 : 0
+        }
+      }
+
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, codeTexture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, grid, grid, 0, gl.RGBA, gl.UNSIGNED_BYTE, data)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    },
+    setCodeStyle: style => {
+      if (style.palette) codePalette = style.palette
+      if (style.shape) shape = style.shape === 'dot' ? 1 : 0
+    },
+    toggleCode: (point = [0.5, 0.5]) => {
+      if (!hasPhoto || !grid) return
+      if (flip === 0 || flip === 1) origin = point
+      flipTarget = flipTarget === 0 ? 1 : 0
+    },
+    setView: (yaw, pitch) => {
+      view.yaw = Math.min(0.32, Math.max(-0.32, yaw))
+      view.pitch = Math.min(0.26, Math.max(-0.14, pitch))
+    },
+    view: () => ({ ...view }),
     dispose: () => {
       cancelAnimationFrame(frame)
       window.removeEventListener('pointermove', onPointerMove)
       gl.deleteTexture(photoTexture)
-      gl.deleteProgram(photoProgram.program)
-      gl.deleteProgram(haloProgram.program)
-      gl.deleteProgram(dustProgram.program)
+      gl.deleteTexture(codeTexture)
+      for (const { program } of [photoProgram, planeProgram, haloProgram, dustProgram]) gl.deleteProgram(program)
     },
   }
 }

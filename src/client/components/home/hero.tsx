@@ -28,7 +28,7 @@ export const Hero = () => (
       </div>
     </div>
     <div className="flex justify-center lg:self-center">
-      <PhotoStage />
+      <PhotoStage codeText={window.location.origin} />
     </div>
   </section>
 )
