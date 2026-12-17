@@ -3,32 +3,146 @@ precision highp float;
 precision highp int;
 `
 
+const CODE_COLOR = `
+uniform int uGrid;
+uniform sampler2D uPhoto;
+uniform highp sampler2D uCode;
+uniform vec3 uDark, uPale, uAccent;
+uniform float uPhotoMix, uShape;
+
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+vec3 darken(vec3 c, float max_) { return c * min(1.0, max_ / max(luma(c), 0.001)); }
+vec3 lighten(vec3 c, float min_) {
+  float l = luma(c);
+  return l < min_ ? mix(c, vec3(1.0), (min_ - l) / (1.0 - l)) : c;
+}
+
+bool outsideCorner(vec2 uv) {
+  float r = 1.5 / float(uGrid);
+  return length(max(abs(uv - 0.5) - 0.5 + r, 0.0)) > r;
+}
+
+vec3 codeColorAt(vec2 uv) {
+  ivec2 m = clamp(ivec2(uv * float(uGrid)), ivec2(0), ivec2(uGrid - 1));
+  ivec2 c = m - 1;
+  int n = uGrid - 2;
+  bool finder = c.x >= 0 && c.y >= 0 && c.x < n && c.y < n
+    && ((c.x < 7 && c.y < 7) || (c.x >= n - 7 && c.y < 7) || (c.x < 7 && c.y >= n - 7));
+  vec3 local = textureLod(uPhoto, (vec2(m) + 0.5) / float(uGrid), log2(1024.0 / float(uGrid))).rgb;
+  vec3 vivid = clamp(mix(vec3(luma(local)), local, 1.8), 0.0, 1.0);
+  vec3 pale = mix(uPale, lighten(vivid, 0.86), 0.22 * uPhotoMix);
+  if (texelFetch(uCode, m, 0).r < 0.5) return pale;
+  if (finder) return uAccent;
+  float grain = fract(sin(dot(vec2(m), vec2(12.9898, 78.233))) * 43758.5453);
+  vec3 dark = darken(mix(uDark * (0.68 + grain * 0.55), darken(vivid, 0.26), 0.22 * uPhotoMix), 0.34);
+  if (uShape < 0.5) return dark;
+  float d = length(fract(uv * float(uGrid)) - 0.5);
+  return mix(darken(dark, 0.22), pale, smoothstep(0.49, 0.56, d));
+}
+`
+
 export const PHOTO_VERTEX = `${HEADER}
-uniform float uYaw, uPitch, uZoom, uDrop;
-uniform vec2 uCenter, uHalf;
+uniform int uColumns;
+uniform float uFlip, uBirth, uYaw, uPitch, uZoom, uDrop;
+uniform vec2 uCenter, uHalf, uOrigin;
 out vec2 vUv;
+out float vZ, vFlip;
+flat out vec2 vCell;
+flat out int vFace;
+
+float hash(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 
 void main() {
+  int face = gl_VertexID / 6;
   vec2 corners[6] = vec2[](vec2(-1, -1), vec2(1, -1), vec2(-1, 1), vec2(-1, 1), vec2(1, -1), vec2(1, 1));
-  vec2 corner = corners[gl_VertexID];
-  vUv = vec2(corner.x + 1.0, 1.0 - corner.y) * 0.5;
+  vec2 c = corners[gl_VertexID % 6];
+  vec3 p;
+  if (face == 0) p = vec3(c, 1);
+  else if (face == 1) p = vec3(1, c.y, -c.x);
+  else if (face == 2) p = vec3(-1, c.y, c.x);
+  else if (face == 3) p = vec3(c.x, 1, -c.y);
+  else p = vec3(c.x, -1, c.y);
+  p *= 0.5;
 
-  vec3 m = vec3(corner, 0.0);
+  int col = gl_InstanceID % uColumns;
+  int row = uColumns - 1 - gl_InstanceID / uColumns;
+  float side = 2.0 / float(uColumns);
+  vec2 center = vec2(-1.0 + (float(col) + 0.5) * side, 1.0 - (float(row) + 0.5) * side);
+  vec2 cellUv = (vec2(col, row) + 0.5) / float(uColumns);
+  float luck = hash(float(col + row * uColumns));
+  float away = distance(cellUv, uOrigin) / 1.414;
+  float lt = clamp(uFlip * 2.0 - away * 0.9 - luck * 0.1, 0.0, 1.0);
+  float eased = lt * lt * (3.0 - 2.0 * lt);
+  float flight = sin(3.14159265 * lt);
+
+  vec2 local = p.xy + 0.5;
+  vUv = vec2(float(col) + local.x, float(row) + 1.0 - local.y) / float(uColumns);
+  vCell = cellUv;
+  vFace = face;
+  vFlip = eased;
+
+  float born = smoothstep(0.0, 1.0, clamp(uBirth * 1.8 - distance(cellUv, vec2(0.5)) * 1.1, 0.0, 1.0));
+  float top = (1.0 - born) * (luck * 0.3 - 0.05) + flight * (0.08 + luck * luck * 0.42);
+  float base = mix(-0.07, top - side * 1.4, smoothstep(0.0, 0.7, flight));
+  vZ = p.z > 0.0 || face == 0 ? top : base;
+
+  vec2 around = center - (uOrigin * vec2(2, -2) + vec2(-1, 1));
+  vec3 m = vec3(center + p.xy * side * (1.004 - 0.12 * flight), vZ);
+  m.xy += vec2(-around.y, around.x) * flight * 0.09;
   m = mat3(cos(uYaw), 0, -sin(uYaw), 0, 1, 0, sin(uYaw), 0, cos(uYaw)) * m;
   m = vec3(m.x, m.y * cos(uPitch) + m.z * sin(uPitch), -m.y * sin(uPitch) + m.z * cos(uPitch));
   m *= uZoom;
   m.y -= uDrop;
   float w = 1.0 - m.z / 3.2;
-  gl_Position = vec4(uCenter * w + m.xy * uHalf, 0.0, w);
+  gl_Position = vec4(uCenter * w + m.xy * uHalf, -m.z * 0.2 * w, w);
 }`
 
 export const PHOTO_FRAGMENT = `${HEADER}
-uniform sampler2D uPhoto;
+uniform int uColumns;
 in vec2 vUv;
+in float vZ, vFlip;
+flat in vec2 vCell;
+flat in int vFace;
 out vec4 color;
+${CODE_COLOR}
 
 void main() {
-  color = vec4(texture(uPhoto, vUv).rgb, 1.0);
+  float turned = smoothstep(0.3, 0.75, vFlip);
+  if (turned > 0.5 && outsideCorner(vUv)) discard;
+
+  if (vFace == 0) {
+    color = vec4(mix(texture(uPhoto, vUv).rgb, codeColorAt(vUv), turned), 1.0);
+    return;
+  }
+
+  vec3 cell = textureLod(uPhoto, vCell, log2(1024.0 / float(uColumns))).rgb;
+  float shade = vFace == 4 ? 0.58 : vFace == 1 ? 0.42 : vFace == 2 ? 0.32 : 0.24;
+  vec3 side = cell * shade;
+  if (vFlip == 0.0) side = mix(vec3(0.07, 0.085, 0.13), vec3(0.16, 0.27, 0.55), smoothstep(-0.02, -0.07, vZ)) * (shade + 0.35);
+  color = vec4(mix(side, codeColorAt(vCell), turned), 1.0);
+}`
+
+export const PLANE_VERTEX = `${HEADER}
+uniform vec2 uCenter, uHalf;
+out vec2 vP;
+
+void main() {
+  vec2 corners[6] = vec2[](vec2(-1, -1), vec2(1, -1), vec2(-1, 1), vec2(-1, 1), vec2(1, -1), vec2(1, 1));
+  vP = corners[gl_VertexID];
+  gl_Position = vec4(uCenter + vP * uHalf, 0.0, 1.0);
+}`
+
+export const PLANE_FRAGMENT = `${HEADER}
+in vec2 vP;
+out vec4 color;
+${CODE_COLOR}
+
+void main() {
+  vec2 uv = vec2(vP.x + 1.0, 1.0 - vP.y) * 0.5;
+  float r = 1.5 / float(uGrid);
+  float d = length(max(abs(uv - 0.5) - 0.5 + r, 0.0)) - r;
+  float a = 1.0 - smoothstep(-fwidth(d), 0.0, d);
+  color = vec4(codeColorAt(uv) * a, a);
 }`
 
 export const HALO_VERTEX = `${HEADER}
