@@ -1,6 +1,7 @@
 import { paletteFromPixels, type Palette } from '../qr/palette'
 import type { Matrix } from '../qr/matrix'
 import { pixelsOf } from '../photo/pixels'
+import { RELIEF_SIZE, type Relief } from '../photo/relief'
 import { createProgram, createTexture } from './gl'
 import {
   DUST_FRAGMENT,
@@ -25,6 +26,7 @@ export type CodeStyle = {
 
 export type Scene = {
   setPhoto: (photo: HTMLCanvasElement) => void
+  setRelief: (relief: Relief) => void
   setCode: (matrix: Matrix) => void
   setCodeStyle: (style: CodeStyle) => void
   toggleCode: (point?: [number, number]) => void
@@ -48,6 +50,7 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
   const dustProgram = createProgram(gl, DUST_VERTEX, DUST_FRAGMENT)
   const photoTexture = createTexture(gl, 0)
   const codeTexture = createTexture(gl, 1)
+  const depthTexture = createTexture(gl, 2)
 
   let hasPhoto = false
   let grid = 0
@@ -58,6 +61,8 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
   let flipTarget = 0
   let origin: [number, number] = [0.5, 0.5]
   let birth = 1
+  let blend = 0
+  let body: [number, number] = [0.5, 0.6]
   let time = 0
   let last = performance.now()
   let frame = 0
@@ -159,6 +164,17 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     gl.uniform1f(photoProgram.uniform('uPitch'), camera.pitch * 0.6 * rest)
     gl.uniform1f(photoProgram.uniform('uZoom'), 0.9 + 0.1 * eased)
     gl.uniform1f(photoProgram.uniform('uDrop'), reducedMotion ? 0 : -Math.sin(time * 0.7) * 0.012 * rest)
+
+    const viewX = -camera.yaw * 0.36
+    const viewY = (camera.pitch - 0.06) * 0.36
+    const tooFar = Math.max(1, Math.hypot(viewX, viewY) / 0.07)
+
+    gl.uniform1i(photoProgram.uniform('uDepth'), 2)
+    gl.uniform1f(photoProgram.uniform('uBlend'), smooth(blend))
+    gl.uniform2f(photoProgram.uniform('uBody'), ...body)
+    gl.uniform2f(photoProgram.uniform('uView'), (viewX / tooFar) * rest, (viewY / tooFar) * rest)
+    gl.uniform1f(photoProgram.uniform('uPulse'), reducedMotion ? 0.08 : (0.07 + Math.sin(time * 1.1) * 0.05) * rest)
+    gl.uniform2f(photoProgram.uniform('uLightDir'), -0.8 + camera.x * 0.5, -0.6 - camera.y * 0.3)
     applyColors(photoProgram)
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, columns * columns)
   }
@@ -186,6 +202,7 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     camera.yaw += (view.yaw + swayX + camera.x * 0.22 - camera.yaw) * ease
     camera.pitch += (view.pitch + swayY - camera.y * 0.13 - camera.pitch) * ease
     birth = Math.min(1, birth + dt / 2)
+    blend = Math.min(1, blend + dt / 1.6)
 
     draw()
   }
@@ -203,6 +220,15 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       hasPhoto = true
       flip = flipTarget = 0
       birth = reducedMotion ? 1 : 0
+    },
+    setRelief: relief => {
+      gl.activeTexture(gl.TEXTURE2)
+      gl.bindTexture(gl.TEXTURE_2D, depthTexture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, RELIEF_SIZE, RELIEF_SIZE, 0, gl.RED, gl.FLOAT, relief.depth)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      body = relief.body
+      blend = reducedMotion ? 1 : 0
     },
     setCode: matrix => {
       grid = matrix.size + CODE_MARGIN * 2
@@ -243,6 +269,7 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       window.removeEventListener('pointermove', onPointerMove)
       gl.deleteTexture(photoTexture)
       gl.deleteTexture(codeTexture)
+      gl.deleteTexture(depthTexture)
       for (const { program } of [photoProgram, planeProgram, haloProgram, dustProgram]) gl.deleteProgram(program)
     },
   }

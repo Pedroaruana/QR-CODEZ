@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react'
 import { loadSquarePhoto } from '../lib/photo/load'
+import { createModelClient, type ModelClient } from '../lib/photo/models'
+import { pixelsOf } from '../lib/photo/pixels'
+import { flatRelief, reliefFromDepth } from '../lib/photo/relief'
 import { createMatrix } from '../lib/qr/matrix'
 import { createScene, type Scene } from '../lib/scene/scene'
+
+const DEPTH_SIZE = 518
 
 const supportsWebgl = () => Boolean(document.createElement('canvas').getContext('webgl2'))
 
@@ -15,6 +20,8 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<Scene | null>(null)
+  const modelsRef = useRef<ModelClient | null>(null)
+  const photoToken = useRef(0)
   const [supported] = useState(supportsWebgl)
   const [hasPhoto, setHasPhoto] = useState(false)
   const [message, setMessage] = useState('')
@@ -27,10 +34,13 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     if (!canvas || !stage || !supported) return
 
     sceneRef.current = createScene(canvas, stage)
+    modelsRef.current = createModelClient((_, percent) => setMessage(`Baixando o modelo de profundidade ${percent}%`))
 
     return () => {
       sceneRef.current?.dispose()
       sceneRef.current = null
+      modelsRef.current?.dispose()
+      modelsRef.current = null
     }
   }, [supported])
 
@@ -44,13 +54,32 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     if (!file) return
     if (!file.type.startsWith('image/')) return setMessage('Esse arquivo não é uma imagem.')
 
+    let photo: HTMLCanvasElement
+
     try {
-      sceneRef.current?.setPhoto(await loadSquarePhoto(file))
-      setHasPhoto(true)
-      setMessage('')
+      photo = await loadSquarePhoto(file)
     } catch (error) {
       console.error('could not open the photo', error)
-      setMessage('Não deu para abrir essa imagem. Tente JPG, PNG ou WebP.')
+      return setMessage('Não deu para abrir essa imagem. Tente JPG, PNG ou WebP.')
+    }
+
+    const token = ++photoToken.current
+
+    sceneRef.current?.setPhoto(photo)
+    sceneRef.current?.setRelief(flatRelief())
+    setHasPhoto(true)
+    setMessage('Lendo a profundidade da foto')
+
+    try {
+      const depth = await modelsRef.current?.run('depth', pixelsOf(photo, DEPTH_SIZE), DEPTH_SIZE)
+
+      if (token !== photoToken.current || !depth) return
+
+      sceneRef.current?.setRelief(reliefFromDepth(depth.data, depth.width, depth.height))
+      setMessage('')
+    } catch (error) {
+      console.error('could not read the depth', error)
+      if (token === photoToken.current) setMessage('Sem o modelo de profundidade, a foto fica sem o 3D.')
     }
   }
 
