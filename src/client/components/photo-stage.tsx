@@ -3,7 +3,7 @@ import { CUTOUT_SIZE, prepareCutout } from '../lib/photo/cutout'
 import { loadSquarePhoto } from '../lib/photo/load'
 import { createModelClient, type ModelClient } from '../lib/photo/models'
 import { pixelsOf } from '../lib/photo/pixels'
-import { flatRelief, reliefFromDepth } from '../lib/photo/relief'
+import { flatRelief, RELIEF_SIZE, reliefFromDepth } from '../lib/photo/relief'
 import { createMatrix } from '../lib/qr/matrix'
 import { createScene, type Scene } from '../lib/scene/scene'
 
@@ -71,7 +71,7 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     const token = ++photoToken.current
 
     sceneRef.current?.setPhoto(photo)
-    sceneRef.current?.setRelief(flatRelief())
+    sceneRef.current?.setRelief(flatRelief(pixelsOf(photo, RELIEF_SIZE)))
     setHasPhoto(true)
     setMessage('Lendo a profundidade da foto')
 
@@ -84,7 +84,9 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
       .then(depth => {
         if (token !== photoToken.current) return
 
-        sceneRef.current?.setRelief(reliefFromDepth(depth.data, depth.width, depth.height))
+        sceneRef.current?.setRelief(
+          reliefFromDepth(pixelsOf(photo, RELIEF_SIZE), depth.data, depth.width, depth.height),
+        )
         setMessage('Recortando o assunto')
       })
       .catch(error => {
