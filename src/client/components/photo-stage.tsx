@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
-import { CUTOUT_SIZE, prepareCutout } from '../lib/photo/cutout'
-import { createModelClient, type ModelClient } from '../lib/photo/models'
-import { pixelsOf } from '../lib/photo/pixels'
-import { PhotoError, preparePhoto, type PreparedPhoto } from '../lib/photo/prepare'
-import { flatRelief, RELIEF_SIZE, reliefFromDepth } from '../lib/photo/relief'
+import { PhotoError, preparePhoto } from '../lib/photo/prepare'
+import { usePhotoPipeline } from '../lib/photo/use-photo-pipeline'
 import { createMatrix } from '../lib/qr/matrix'
-import { useFileDrop } from '../lib/use-file-drop'
 import { createScene, type Scene } from '../lib/scene/scene'
+import { useFileDrop } from '../lib/use-file-drop'
 import { PhotoPicker } from './photo-picker'
-
-const DEPTH_SIZE = 518
-const CUTOUT_INPUT_SIZE = 1024
-const MODEL_NAMES = { depth: 'profundidade', cutout: 'recorte' }
+import { PrepareProgress } from './prepare-progress'
 
 const supportsWebgl = () => Boolean(document.createElement('canvas').getContext('webgl2'))
 
@@ -25,13 +19,12 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sceneRef = useRef<Scene | null>(null)
-  const modelsRef = useRef<ModelClient | null>(null)
-  const photoToken = useRef(0)
-  const [supported] = useState(supportsWebgl)
-  const [hasPhoto, setHasPhoto] = useState(false)
-  const [message, setMessage] = useState('')
   const dragRef = useRef<Drag | null>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const [supported] = useState(supportsWebgl)
+  const [hasPhoto, setHasPhoto] = useState(false)
+  const [error, setError] = useState('')
+  const { process, steps, downloads, notes } = usePhotoPipeline(sceneRef)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -40,15 +33,10 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     if (!canvas || !stage || !supported) return
 
     sceneRef.current = createScene(canvas, stage)
-    modelsRef.current = createModelClient((kind, percent) =>
-      setMessage(`Baixando o modelo de ${MODEL_NAMES[kind]} ${percent}%`),
-    )
 
     return () => {
       sceneRef.current?.dispose()
       sceneRef.current = null
-      modelsRef.current?.dispose()
-      modelsRef.current = null
     }
   }, [supported])
 
@@ -56,62 +44,20 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     sceneRef.current?.setCode(createMatrix(codeText))
   }, [supported, codeText])
 
-  const openPhoto = useCallback(async (file: File) => {
-    let prepared: PreparedPhoto
+  const openPhoto = useCallback(
+    async (file: File) => {
+      try {
+        const { canvas, small } = await preparePhoto(file)
 
-    try {
-      prepared = await preparePhoto(file)
-    } catch (error) {
-      return setMessage(error instanceof PhotoError ? error.message : 'Não deu para abrir essa imagem.')
-    }
-
-    const { canvas: photo, small } = prepared
-
-    const token = ++photoToken.current
-
-    sceneRef.current?.setPhoto(photo)
-    sceneRef.current?.setRelief(flatRelief(pixelsOf(photo, RELIEF_SIZE)))
-    setHasPhoto(true)
-    setMessage(
-      small ? 'Foto pequena: ela pode ficar sem nitidez. Lendo a profundidade' : 'Lendo a profundidade da foto',
-    )
-
-    const models = modelsRef.current
-
-    if (!models) return
-
-    const reading = models
-      .run('depth', pixelsOf(photo, DEPTH_SIZE), DEPTH_SIZE)
-      .then(depth => {
-        if (token !== photoToken.current) return
-
-        sceneRef.current?.setRelief(
-          reliefFromDepth(pixelsOf(photo, RELIEF_SIZE), depth.data, depth.width, depth.height),
-        )
-        setMessage('Recortando o assunto')
-      })
-      .catch(error => {
-        console.error('could not read the depth', error)
-        if (token === photoToken.current) setMessage('Sem o modelo de profundidade, a foto fica sem o 3D.')
-      })
-
-    const cutting = models
-      .run('cutout', pixelsOf(photo, CUTOUT_INPUT_SIZE), CUTOUT_INPUT_SIZE)
-      .then(result => {
-        if (token !== photoToken.current) return
-
-        const cutout = prepareCutout(pixelsOf(photo, CUTOUT_SIZE), result.data, result.width, result.height)
-
-        sceneRef.current?.setCutout(cutout)
-        setMessage(cutout ? '' : 'Não achei um assunto claro nesta foto, então usei só a profundidade.')
-      })
-      .catch(error => {
-        console.error('could not cut the subject', error)
-        if (token === photoToken.current) setMessage('Sem o modelo de recorte, a foto fica só com profundidade.')
-      })
-
-    await Promise.all([reading, cutting])
-  }, [])
+        setError('')
+        setHasPhoto(true)
+        await process(canvas, small)
+      } catch (problem) {
+        setError(problem instanceof PhotoError ? problem.message : 'Não deu para abrir essa imagem.')
+      }
+    },
+    [process],
+  )
 
   const dragging = useFileDrop(openPhoto)
 
@@ -186,8 +132,11 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
           Solte a foto
         </div>
       )}
-      <p role="status" className="min-h-5 font-mono text-xs text-muted">
-        {supported ? message : 'Este navegador não tem WebGL2, necessário para o 3D.'}
+      {steps && <PrepareProgress steps={steps} downloads={downloads} />}
+      <p className="min-h-5 text-center font-mono text-xs text-muted">
+        {supported
+          ? [error, ...notes].filter(Boolean).join(' ')
+          : 'Este navegador não tem WebGL2, necessário para o 3D.'}
       </p>
     </div>
   )
