@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { CUTOUT_SIZE, prepareCutout } from '../lib/photo/cutout'
-import { loadSquarePhoto } from '../lib/photo/load'
 import { createModelClient, type ModelClient } from '../lib/photo/models'
 import { pixelsOf } from '../lib/photo/pixels'
+import { PhotoError, preparePhoto, type PreparedPhoto } from '../lib/photo/prepare'
 import { flatRelief, RELIEF_SIZE, reliefFromDepth } from '../lib/photo/relief'
 import { createMatrix } from '../lib/qr/matrix'
 import { useFileDrop } from '../lib/use-file-drop'
@@ -57,23 +57,24 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
   }, [supported, codeText])
 
   const openPhoto = useCallback(async (file: File) => {
-    if (!file.type.startsWith('image/')) return setMessage('Esse arquivo não é uma imagem.')
-
-    let photo: HTMLCanvasElement
+    let prepared: PreparedPhoto
 
     try {
-      photo = await loadSquarePhoto(file)
+      prepared = await preparePhoto(file)
     } catch (error) {
-      console.error('could not open the photo', error)
-      return setMessage('Não deu para abrir essa imagem. Tente JPG, PNG ou WebP.')
+      return setMessage(error instanceof PhotoError ? error.message : 'Não deu para abrir essa imagem.')
     }
+
+    const { canvas: photo, small } = prepared
 
     const token = ++photoToken.current
 
     sceneRef.current?.setPhoto(photo)
     sceneRef.current?.setRelief(flatRelief(pixelsOf(photo, RELIEF_SIZE)))
     setHasPhoto(true)
-    setMessage('Lendo a profundidade da foto')
+    setMessage(
+      small ? 'Foto pequena: ela pode ficar sem nitidez. Lendo a profundidade' : 'Lendo a profundidade da foto',
+    )
 
     const models = modelsRef.current
 
