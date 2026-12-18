@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { CUTOUT_SIZE, prepareCutout } from '../lib/photo/cutout'
 import { loadSquarePhoto } from '../lib/photo/load'
 import { createModelClient, type ModelClient } from '../lib/photo/models'
 import { pixelsOf } from '../lib/photo/pixels'
 import { flatRelief, RELIEF_SIZE, reliefFromDepth } from '../lib/photo/relief'
 import { createMatrix } from '../lib/qr/matrix'
+import { useFileDrop } from '../lib/use-file-drop'
 import { createScene, type Scene } from '../lib/scene/scene'
+import { PhotoPicker } from './photo-picker'
 
 const DEPTH_SIZE = 518
 const CUTOUT_INPUT_SIZE = 1024
@@ -29,6 +31,7 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
   const [hasPhoto, setHasPhoto] = useState(false)
   const [message, setMessage] = useState('')
   const dragRef = useRef<Drag | null>(null)
+  const dialogRef = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -53,10 +56,7 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
     sceneRef.current?.setCode(createMatrix(codeText))
   }, [supported, codeText])
 
-  const choosePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-
-    if (!file) return
+  const openPhoto = useCallback(async (file: File) => {
     if (!file.type.startsWith('image/')) return setMessage('Esse arquivo não é uma imagem.')
 
     let photo: HTMLCanvasElement
@@ -110,7 +110,9 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
       })
 
     await Promise.all([reading, cutting])
-  }
+  }, [])
+
+  const dragging = useFileDrop(openPhoto)
 
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
     const view = sceneRef.current?.view()
@@ -157,12 +159,32 @@ export const PhotoStage = ({ codeText }: PhotoStageProps) => {
         className="aspect-square w-[min(82vh,55vw)] touch-pan-y max-lg:w-[min(92vw,70vh)]"
       >
         {!hasPhoto && (
-          <label className="flex size-full cursor-pointer items-center justify-center border border-dashed border-accent/60 text-center transition-colors hover:bg-accent/10">
-            <span className="text-lg">Escolher foto</span>
-            <input type="file" accept="image/*" onChange={choosePhoto} className="sr-only" disabled={!supported} />
-          </label>
+          <button
+            type="button"
+            disabled={!supported}
+            onClick={() => dialogRef.current?.showModal()}
+            onPointerDown={event => event.stopPropagation()}
+            className="flex size-full items-center justify-center border border-dashed border-accent/60 text-lg transition-colors hover:bg-accent/10"
+          >
+            Escolher foto
+          </button>
         )}
       </div>
+      {hasPhoto && (
+        <button
+          type="button"
+          onClick={() => dialogRef.current?.showModal()}
+          className="border-b border-line pb-0.5 text-sm text-muted transition-colors hover:border-accent hover:text-ink"
+        >
+          Trocar foto
+        </button>
+      )}
+      <PhotoPicker dialogRef={dialogRef} onPick={openPhoto} />
+      {dragging && (
+        <div className="pointer-events-none fixed inset-3 z-50 grid place-items-center border border-dashed border-accent bg-night/80 text-3xl">
+          Solte a foto
+        </div>
+      )}
       <p role="status" className="min-h-5 font-mono text-xs text-muted">
         {supported ? message : 'Este navegador não tem WebGL2, necessário para o 3D.'}
       </p>
