@@ -16,7 +16,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/worker/**/*.ts'],
+    files: ['src/worker/**/*.ts', 'drizzle.config.ts'],
     languageOptions: {
       globals: globals.serviceworker,
     },
