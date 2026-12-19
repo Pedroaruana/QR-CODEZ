@@ -8,12 +8,20 @@ import tseslint from 'typescript-eslint'
 export default tseslint.config(
   js.configs.recommended,
   tseslint.configs.recommended,
-  reactHooks.configs.flat.recommended,
-  reactRefresh.configs.vite,
   {
+    files: ['src/client/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat.recommended, reactRefresh.configs.vite],
     languageOptions: {
       globals: globals.browser,
     },
+  },
+  {
+    files: ['src/worker/**/*.ts'],
+    languageOptions: {
+      globals: globals.serviceworker,
+    },
+  },
+  {
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       'func-style': ['error', 'expression'],
