@@ -1,29 +1,46 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { ApiErrorBody } from '../shared/api'
 import { AppError } from './errors'
+import { describeError, log } from './log'
+import { requestContext } from './middleware/request-context'
 import { health } from './routes/health'
 
 export type AppEnv = {
   Bindings: Env
+  Variables: {
+    requestId: string
+  }
 }
 
-const body = (code: string, message: string): ApiErrorBody => ({ error: { code, message } })
+const body = (c: Context<AppEnv>, code: string, message: string): ApiErrorBody => ({
+  error: { code, message, requestId: c.get('requestId') },
+})
 
 export const createApp = () => {
   const app = new Hono<AppEnv>()
 
+  app.use(requestContext)
   app.route('/api/health', health)
 
-  app.notFound(c => c.json(body('not_found', 'Não encontramos o que você procura.'), 404))
+  app.notFound(c => c.json(body(c, 'not_found', 'Não encontramos o que você procura.'), 404))
 
   app.onError((error, c) => {
-    if (error instanceof AppError) return c.json(body(error.code, error.message), error.status)
-    if (error instanceof HTTPException) return c.json(body('bad_request', error.message), error.status)
+    const requestId = c.get('requestId')
 
-    console.error('unexpected error', error)
+    if (error instanceof AppError) {
+      log('warn', 'app_error', { requestId, code: error.code, status: error.status })
+      return c.json(body(c, error.code, error.message), error.status)
+    }
 
-    return c.json(body('internal', 'Algo deu errado do nosso lado. Tente de novo em instantes.'), 500)
+    if (error instanceof HTTPException) {
+      log('warn', 'http_error', { requestId, status: error.status })
+      return c.json(body(c, 'bad_request', error.message), error.status)
+    }
+
+    log('error', 'unexpected_error', { requestId, ...describeError(error) })
+
+    return c.json(body(c, 'internal', 'Algo deu errado do nosso lado. Tente de novo em instantes.'), 500)
   })
 
   return app
