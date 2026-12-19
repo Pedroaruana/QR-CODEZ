@@ -3,7 +3,8 @@ import { Hono } from 'hono'
 import { createApp } from './app'
 import { AppError } from './errors'
 
-const env = {} as Env
+const database = (first: () => Promise<unknown>) => ({ DB: { prepare: () => ({ first }) } }) as unknown as Env
+const env = database(async () => ({ 1: 1 }))
 
 describe('health route', () => {
   it('answers ok', async () => {
@@ -11,6 +12,22 @@ describe('health route', () => {
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ status: 'ok' })
+  })
+})
+
+describe('health route without a database', () => {
+  it('answers 503 so a deploy does not look healthy', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const failing = database(async () => {
+      throw new Error('D1 is down')
+    })
+    const response = await createApp().request('/api/health', {}, failing)
+
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({
+      error: { code: 'unavailable', message: 'O banco de dados não respondeu.' },
+    })
+    spy.mockRestore()
   })
 })
 

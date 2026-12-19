@@ -3,6 +3,13 @@
   "name": "qr-codez",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "qr-codez",
+      "migrations_dir": "migrations"
+    }
+  ],
   "assets": {
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
