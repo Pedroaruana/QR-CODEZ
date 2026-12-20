@@ -11,3 +11,10 @@ export type CreateCodeResponse = {
   token: string
   expiresAt: string
 }
+
+export type CodeView = {
+  id: string
+  destination: 'photo' | 'link'
+  link: string | null
+  message: string | null
+}
