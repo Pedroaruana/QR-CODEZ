@@ -5,3 +5,9 @@ export type ApiErrorBody = {
     requestId: string
   }
 }
+
+export type CreateCodeResponse = {
+  id: string
+  token: string
+  expiresAt: string
+}
