@@ -8,6 +8,8 @@ import { createDb } from '../db'
 import { AppError } from '../errors'
 import { describeError, log } from '../log'
 import { findActiveCode } from '../lib/find-code'
+import { limitCreates } from '../middleware/rate-limit'
+import { verifyTurnstile } from '../lib/turnstile'
 import { requireOwner } from '../lib/panel-access'
 import { detectPhoto } from '../lib/photo-file'
 import { stripMetadata } from '../lib/strip-metadata'
@@ -48,7 +50,7 @@ const expiresFrom = (start: Date) => {
 
 export const codesRoutes = new Hono<AppEnv>()
 
-codesRoutes.post('/', async c => {
+codesRoutes.post('/', limitCreates, async c => {
   const declared = Number(c.req.header('content-length') ?? 0)
 
   if (declared > MAX_PHOTO_BYTES + FORM_OVERHEAD) {
@@ -58,6 +60,9 @@ codesRoutes.post('/', async c => {
   const form = await c.req.formData().catch(() => {
     throw new AppError(400, 'invalid_form', 'Não deu para ler o que foi enviado.')
   })
+
+  const challenge = form.get('cf-turnstile-response')
+  await verifyTurnstile(c.env.TURNSTILE_SECRET, typeof challenge === 'string' ? challenge : null, c.get('requestId'))
 
   const photo = form.get('photo')
 
