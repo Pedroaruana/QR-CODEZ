@@ -1,12 +1,13 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { CreateCodeResponse } from '../../shared/api'
+import type { CodeView, CreateCodeResponse } from '../../shared/api'
 import { DESTINATIONS, isHttpLink, MAX_LINK, MAX_MESSAGE, MAX_PHOTO_BYTES, RETENTION_MONTHS } from '../../shared/codes'
 import type { AppEnv } from '../app'
 import { codes } from '../db/schema'
 import { createDb } from '../db'
 import { AppError } from '../errors'
 import { describeError, log } from '../log'
+import { findActiveCode } from '../lib/find-code'
 import { detectPhoto } from '../lib/photo-file'
 import { stripMetadata } from '../lib/strip-metadata'
 import { hashToken, newId, newToken } from '../lib/token'
@@ -44,7 +45,9 @@ const expiresFrom = (start: Date) => {
   return end
 }
 
-export const codesRoutes = new Hono<AppEnv>().post('/', async c => {
+export const codesRoutes = new Hono<AppEnv>()
+
+codesRoutes.post('/', async c => {
   const declared = Number(c.req.header('content-length') ?? 0)
 
   if (declared > MAX_PHOTO_BYTES + FORM_OVERHEAD) {
@@ -117,4 +120,31 @@ export const codesRoutes = new Hono<AppEnv>().post('/', async c => {
   c.header('cache-control', 'no-store')
 
   return c.json(response, 201)
+})
+
+codesRoutes.get('/:id', async c => {
+  const code = await findActiveCode(createDb(c.env.DB), c.req.param('id'))
+
+  const view: CodeView = {
+    id: code.id,
+    destination: code.destination,
+    link: code.destination === 'link' ? code.link : null,
+    message: code.message,
+  }
+
+  return c.json(view)
+})
+
+codesRoutes.get('/:id/photo', async c => {
+  const code = await findActiveCode(createDb(c.env.DB), c.req.param('id'))
+  const photo = code.photoKey ? await c.env.PHOTOS.get(code.photoKey) : null
+
+  if (!photo) throw new AppError(404, 'not_found', 'Essa foto não está mais aqui.')
+
+  return new Response(photo.body, {
+    headers: {
+      'content-type': photo.httpMetadata?.contentType ?? 'application/octet-stream',
+      'cache-control': 'public, max-age=300',
+    },
+  })
 })
