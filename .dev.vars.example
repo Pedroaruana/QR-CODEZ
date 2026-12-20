@@ -1,0 +1,3 @@
+# copy this file to .dev.vars for local development
+# this is the secret Cloudflare publishes for tests, it accepts every challenge
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
