@@ -4,6 +4,7 @@ import type { ApiErrorBody } from '../shared/api'
 import { AppError } from './errors'
 import { describeError, log } from './log'
 import { requestContext } from './middleware/request-context'
+import { codesRoutes } from './routes/codes'
 import { health } from './routes/health'
 
 export type AppEnv = {
@@ -22,6 +23,7 @@ export const createApp = () => {
 
   app.use(requestContext)
   app.route('/api/health', health)
+  app.route('/api/codes', codesRoutes)
 
   app.notFound(c => c.json(body(c, 'not_found', 'Não encontramos o que você procura.'), 404))
 
