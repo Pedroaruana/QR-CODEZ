@@ -1,12 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { and, eq, sql } from 'drizzle-orm'
-import { getPlatformProxy, type PlatformProxy } from 'wrangler'
+import type { PlatformProxy } from 'wrangler'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createDb, type Db } from './index'
 import { codes, reads, reports } from './schema'
-
-const MIGRATIONS = join(process.cwd(), 'migrations')
+import { openTestEnv } from './test-env'
 
 const NOW = new Date('2026-12-19T12:00:00Z')
 const LATER = new Date('2027-12-19T12:00:00Z')
@@ -17,18 +14,7 @@ let db: Db
 const newCode = (id: string) => ({ id, tokenHash: 'hash', createdAt: NOW, expiresAt: LATER })
 
 beforeAll(async () => {
-  proxy = await getPlatformProxy<Env>({ configPath: 'wrangler.jsonc', persist: false })
-
-  const files = readdirSync(MIGRATIONS)
-    .filter(name => name.endsWith('.sql'))
-    .sort()
-
-  for (const file of files) {
-    const statements = readFileSync(join(MIGRATIONS, file), 'utf8').split('--> statement-breakpoint')
-
-    for (const statement of statements) await proxy.env.DB.prepare(statement).run()
-  }
-
+  proxy = await openTestEnv()
   db = createDb(proxy.env.DB)
 }, 60_000)
 
