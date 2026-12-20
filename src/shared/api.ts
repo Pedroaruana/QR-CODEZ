@@ -18,3 +18,8 @@ export type CodeView = {
   link: string | null
   message: string | null
 }
+
+export type PanelView = CodeView & {
+  createdAt: string
+  expiresAt: string
+}
