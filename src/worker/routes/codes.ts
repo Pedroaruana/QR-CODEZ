@@ -8,6 +8,7 @@ import { createDb } from '../db'
 import { AppError } from '../errors'
 import { describeError, log } from '../log'
 import { detectPhoto } from '../lib/photo-file'
+import { stripMetadata } from '../lib/strip-metadata'
 import { hashToken, newId, newToken } from '../lib/token'
 
 // the form adds a little to the photo, like the field names
@@ -67,6 +68,10 @@ export const codesRoutes = new Hono<AppEnv>().post('/', async c => {
 
   if (!kind) throw new AppError(415, 'unsupported_photo', 'Use uma foto JPG, PNG ou WebP.')
 
+  const clean = stripMetadata(bytes, kind)
+
+  if (!clean) throw new AppError(415, 'broken_photo', 'Não deu para ler essa foto. Tente outra.')
+
   const parsed = fields.safeParse({
     destination: form.get('destination'),
     link: form.get('link'),
@@ -83,7 +88,7 @@ export const codesRoutes = new Hono<AppEnv>().post('/', async c => {
   const photoKey = `photos/${id}.${kind.extension}`
   const now = new Date()
 
-  await c.env.PHOTOS.put(photoKey, bytes, { httpMetadata: { contentType: kind.type } })
+  await c.env.PHOTOS.put(photoKey, clean, { httpMetadata: { contentType: kind.type } })
 
   try {
     await createDb(c.env.DB)
