@@ -2,10 +2,10 @@ import { eq } from 'drizzle-orm'
 import type { PlatformProxy } from 'wrangler'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiErrorBody, CodeView, CreateCodeResponse, PanelView } from '../../shared/api'
-import { MAX_MESSAGE, MAX_PHOTO_BYTES } from '../../shared/codes'
+import { MAX_MESSAGE, MAX_PHOTO_BYTES, MAX_REPORT_DETAIL } from '../../shared/codes'
 import { createApp } from '../app'
 import { createDb, type Db } from '../db'
-import { codes } from '../db/schema'
+import { codes, reports } from '../db/schema'
 import { openTestEnv } from '../db/test-env'
 import { hashToken } from '../lib/token'
 
@@ -34,12 +34,14 @@ let proxy: PlatformProxy<Env>
 let db: Db
 let app: ReturnType<typeof createApp>
 let allowed = true
+let reportAllowed = true
 
 const env = () =>
   ({
     ...proxy.env,
     TURNSTILE_SECRET: 'secret-for-tests',
     CREATE_LIMITER: { limit: async () => ({ success: allowed }) },
+    REPORT_LIMITER: { limit: async () => ({ success: reportAllowed }) },
   }) as Env
 
 type Fields = Record<string, string | null>
@@ -82,6 +84,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   allowed = true
+  reportAllowed = true
 
   for (const method of ['log', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => undefined)
 
@@ -438,5 +441,77 @@ describe('GET /api/codes/:id/panel', () => {
     await db.update(codes).set({ deletedAt: new Date() }).where(eq(codes.id, created.id))
 
     expect((await get(`/api/codes/${created.id}/panel`, bearer(created.token))).status).toBe(404)
+  })
+})
+
+describe('POST /api/codes/:id/reports', () => {
+  const report = (id: string, body: unknown) =>
+    app.request(
+      `/api/codes/${id}/reports`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+      env(),
+    )
+
+  const reportsOf = (id: string) => db.select().from(reports).where(eq(reports.codeId, id))
+
+  it('saves the report with its reason and text', async () => {
+    const created = await create()
+    const response = await report(created.id, { reason: 'scam', detail: '  pede dinheiro  ' })
+
+    expect(response.status).toBe(201)
+
+    const [saved] = await reportsOf(created.id)
+
+    expect(saved?.reason).toBe('scam')
+    expect(saved?.detail).toBe('pede dinheiro')
+  })
+
+  it('does not need the text', async () => {
+    const created = await create()
+
+    expect((await report(created.id, { reason: 'rights', detail: '' })).status).toBe(201)
+    expect((await reportsOf(created.id))[0]?.detail).toBeNull()
+  })
+
+  it('refuses a reason that does not exist or is missing', async () => {
+    const created = await create()
+
+    expect((await report(created.id, { reason: 'boredom' })).status).toBe(400)
+    expect((await report(created.id, {})).status).toBe(400)
+    expect(await reportsOf(created.id)).toHaveLength(0)
+  })
+
+  it('refuses a text that is too long', async () => {
+    const created = await create()
+
+    expect((await report(created.id, { reason: 'scam', detail: 'a'.repeat(MAX_REPORT_DETAIL + 1) })).status).toBe(400)
+  })
+
+  it('refuses a body that is not json', async () => {
+    const created = await create()
+    const response = await app.request(`/api/codes/${created.id}/reports`, { method: 'POST', body: 'oi' }, env())
+
+    expect(response.status).toBe(400)
+  })
+
+  it('answers 404 for a code that does not exist', async () => {
+    expect((await report('zzzzzzzzzz', { reason: 'scam' })).status).toBe(404)
+  })
+
+  it('answers 429 when the limit is over, and saves nothing', async () => {
+    const created = await create()
+    reportAllowed = false
+
+    const response = await report(created.id, { reason: 'scam' })
+
+    expect(response.status).toBe(429)
+    expect(await reportsOf(created.id)).toHaveLength(0)
+  })
+
+  it('does not share the limit with the creation of codes', async () => {
+    const created = await create()
+    allowed = false
+
+    expect((await report(created.id, { reason: 'scam' })).status).toBe(201)
   })
 })

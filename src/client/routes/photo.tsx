@@ -7,6 +7,8 @@ import { NotFound } from './not-found'
 
 type State = { status: 'loading' } | { status: 'ready'; code: CodeView } | { status: 'missing' } | { status: 'failed' }
 
+const linkClass = 'border-b border-line pb-0.5 text-sm text-muted transition-colors hover:border-accent hover:text-ink'
+
 export const Photo = () => {
   const { id = '' } = useParams()
   const [state, setState] = useState<State>({ status: 'loading' })
@@ -45,12 +47,16 @@ export const Photo = () => {
       {state.status === 'ready' && state.code.message && (
         <p className="max-w-xl text-center text-2xl leading-snug whitespace-pre-wrap">{state.code.message}</p>
       )}
-      <Link
-        to="/"
-        className="border-b border-line pb-0.5 text-sm text-muted transition-colors hover:border-accent hover:text-ink"
-      >
-        Criar a sua foto em código
-      </Link>
+      <div className="flex gap-8">
+        <Link to="/" className={linkClass}>
+          Criar a sua foto em código
+        </Link>
+        {state.status === 'ready' && (
+          <Link to={`/f/${id}/denunciar`} className={linkClass}>
+            Denunciar
+          </Link>
+        )}
+      </div>
     </section>
   )
 }

@@ -9,6 +9,7 @@ import { Photo } from './routes/photo'
 import { Print } from './routes/print'
 import { Privacy } from './routes/privacy'
 import { Ready } from './routes/ready'
+import { Report } from './routes/report'
 import { Terms } from './routes/terms'
 
 export const App = () => (
@@ -20,6 +21,7 @@ export const App = () => (
       <Route path="cartao" element={<Print />} />
       <Route path="painel/:id" element={<Panel />} />
       <Route path="f/:id" element={<Photo />} />
+      <Route path="f/:id/denunciar" element={<Report />} />
       <Route path="termos" element={<Terms />} />
       <Route path="privacidade" element={<Privacy />} />
       <Route path="cookies" element={<Cookies />} />
