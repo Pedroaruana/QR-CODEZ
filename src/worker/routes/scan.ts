@@ -2,13 +2,23 @@ import { Hono } from 'hono'
 import { isHttpLink } from '../../shared/codes'
 import type { AppEnv } from '../app'
 import { createDb } from '../db'
+import { countRead } from '../lib/count-read'
 import { getActiveCode } from '../lib/find-code'
+import { describeError, log } from '../log'
 
 // this is the address inside the printed code, so the worker answers before the site loads
 export const scan = new Hono<AppEnv>()
 
 scan.get('/:id', async c => {
-  const code = await getActiveCode(createDb(c.env.DB), c.req.param('id'))
+  const db = createDb(c.env.DB)
+  const code = await getActiveCode(db, c.req.param('id'))
+
+  // a failed count must not stop the person from seeing the photo
+  if (code && c.req.method === 'GET') {
+    await countRead(db, code.id).catch((error: unknown) =>
+      log('error', 'count_read_failed', { requestId: c.get('requestId'), codeId: code.id, ...describeError(error) }),
+    )
+  }
 
   // 302 and not 301, because the person can change the destination after printing
   if (code?.destination === 'link' && code.link && isHttpLink(code.link)) {
