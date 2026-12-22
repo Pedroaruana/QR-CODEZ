@@ -6,6 +6,7 @@ export type ReportReason = (typeof REPORT_REASONS)[number]
 
 export const MAX_MESSAGE = 280
 export const MAX_LINK = 2000
+export const MAX_REPORT_DETAIL = 500
 export const RETENTION_MONTHS = 12
 
 // the browser already shrinks the photo to a square, so anything bigger than this is not ours

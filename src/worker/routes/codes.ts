@@ -1,14 +1,23 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { CodeView, CreateCodeResponse, PanelView } from '../../shared/api'
-import { DESTINATIONS, isHttpLink, MAX_LINK, MAX_MESSAGE, MAX_PHOTO_BYTES, RETENTION_MONTHS } from '../../shared/codes'
+import {
+  DESTINATIONS,
+  isHttpLink,
+  MAX_LINK,
+  MAX_MESSAGE,
+  MAX_PHOTO_BYTES,
+  MAX_REPORT_DETAIL,
+  REPORT_REASONS,
+  RETENTION_MONTHS,
+} from '../../shared/codes'
 import type { AppEnv } from '../app'
-import { codes } from '../db/schema'
+import { codes, reports } from '../db/schema'
 import { createDb } from '../db'
 import { AppError } from '../errors'
 import { describeError, log } from '../log'
 import { findActiveCode } from '../lib/find-code'
-import { limitCreates } from '../middleware/rate-limit'
+import { limitBy } from '../middleware/rate-limit'
 import { verifyTurnstile } from '../lib/turnstile'
 import { requireOwner } from '../lib/panel-access'
 import { detectPhoto } from '../lib/photo-file'
@@ -50,7 +59,7 @@ const expiresFrom = (start: Date) => {
 
 export const codesRoutes = new Hono<AppEnv>()
 
-codesRoutes.post('/', limitCreates, async c => {
+codesRoutes.post('/', limitBy('CREATE_LIMITER'), async c => {
   const declared = Number(c.req.header('content-length') ?? 0)
 
   if (declared > MAX_PHOTO_BYTES + FORM_OVERHEAD) {
@@ -170,4 +179,35 @@ codesRoutes.get('/:id/panel', async c => {
   c.header('cache-control', 'no-store')
 
   return c.json(view)
+})
+
+const reportBody = z.object({
+  reason: z.enum(REPORT_REASONS, 'Escolha um motivo.'),
+  detail: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().max(MAX_REPORT_DETAIL, 'O texto está grande demais.').optional(),
+  ),
+})
+
+// anyone can report, so the only guard is the limit per minute
+codesRoutes.post('/:id/reports', limitBy('REPORT_LIMITER'), async c => {
+  const db = createDb(c.env.DB)
+  const code = await findActiveCode(db, c.req.param('id'))
+  const parsed = reportBody.safeParse(await c.req.json().catch(() => null))
+
+  if (!parsed.success) {
+    throw new AppError(400, 'invalid_input', parsed.error.issues[0]?.message ?? 'Algum campo está errado.')
+  }
+
+  await db.insert(reports).values({
+    id: crypto.randomUUID(),
+    codeId: code.id,
+    reason: parsed.data.reason,
+    detail: parsed.data.detail ?? null,
+    createdAt: new Date(),
+  })
+
+  log('info', 'report_received', { requestId: c.get('requestId'), codeId: code.id, reason: parsed.data.reason })
+
+  return c.json({ status: 'received' }, 201)
 })
