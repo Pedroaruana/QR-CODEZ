@@ -6,6 +6,7 @@ import { describeError, log } from './log'
 import { requestContext } from './middleware/request-context'
 import { codesRoutes } from './routes/codes'
 import { health } from './routes/health'
+import { scan } from './routes/scan'
 
 export type AppEnv = {
   Bindings: Env
@@ -24,6 +25,7 @@ export const createApp = () => {
   app.use(requestContext)
   app.route('/api/health', health)
   app.route('/api/codes', codesRoutes)
+  app.route('/f', scan)
 
   app.notFound(c => c.json(body(c, 'not_found', 'Não encontramos o que você procura.'), 404))
 
