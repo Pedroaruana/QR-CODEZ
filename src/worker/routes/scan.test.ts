@@ -1,8 +1,9 @@
+import { eq } from 'drizzle-orm'
 import type { PlatformProxy } from 'wrangler'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../app'
 import { createDb, type Db } from '../db'
-import { codes } from '../db/schema'
+import { codes, reads } from '../db/schema'
 import { openTestEnv } from '../db/test-env'
 
 const SITE = '<html>the site</html>'
@@ -83,5 +84,71 @@ describe('GET /f/:id', () => {
     const response = await open('/f/photocode1/denunciar')
 
     expect(await response.text()).toBe(SITE)
+  })
+})
+
+describe('counting reads', () => {
+  const totalOf = async (id: string) =>
+    (await db.select().from(reads).where(eq(reads.codeId, id))).reduce((sum, row) => sum + row.total, 0)
+
+  it('adds one read for each open of a photo code', async () => {
+    await insert('countphoto')
+    await open('/f/countphoto')
+    await open('/f/countphoto')
+
+    expect(await totalOf('countphoto')).toBe(2)
+  })
+
+  it('counts a link code before sending the person away', async () => {
+    await insert('countlink1', { destination: 'link', link: 'https://example.com' })
+    await open('/f/countlink1')
+
+    expect(await totalOf('countlink1')).toBe(1)
+  })
+
+  it('keeps one row per day and saves nothing about the visitor', async () => {
+    await insert('countday01')
+    await open('/f/countday01')
+    await open('/f/countday01')
+
+    const rows = await db.select().from(reads).where(eq(reads.codeId, 'countday01'))
+
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.day).toBe(new Date().toISOString().slice(0, 10))
+    expect(Object.keys(rows[0] ?? {}).sort()).toEqual(['codeId', 'day', 'lastAt', 'total'])
+  })
+
+  it('does not count a code that does not exist, or was deleted', async () => {
+    await insert('countgone1', { deletedAt: new Date() })
+    await open('/f/countgone1')
+    await open('/f/nobodyhere1')
+
+    expect(await totalOf('countgone1')).toBe(0)
+    expect(await totalOf('nobodyhere1')).toBe(0)
+  })
+
+  it('does not count a HEAD request, like a link preview checking the page', async () => {
+    await insert('counthead1')
+    await open('/f/counthead1', 'HEAD')
+
+    expect(await totalOf('counthead1')).toBe(0)
+  })
+
+  it('still shows the photo when the count fails', async () => {
+    await insert('countfail1')
+    const broken = {
+      ...env(),
+      DB: {
+        ...proxy.env.DB,
+        prepare: (query: string) =>
+          proxy.env.DB.prepare(query.includes('"reads"') ? 'select boom from nowhere' : query),
+      },
+    }
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const response = await createApp().request('/f/countfail1', {}, broken as unknown as Env)
+
+    expect(response.status).toBe(200)
+    expect(String(logged.mock.calls[0]?.[0])).toContain('count_read_failed')
+    logged.mockRestore()
   })
 })
