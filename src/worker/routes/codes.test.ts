@@ -640,3 +640,81 @@ describe('PUT /api/codes/:id', () => {
     expect((await change(created.id, { message: 'x' }, created.token)).status).toBe(404)
   })
 })
+
+describe('DELETE /api/codes/:id', () => {
+  const remove = (id: string, token?: string) =>
+    app.request(
+      `/api/codes/${id}`,
+      { method: 'DELETE', headers: token ? { authorization: `Bearer ${token}` } : {} },
+      env(),
+    )
+
+  const rowOf = async (id: string) => (await db.select().from(codes).where(eq(codes.id, id)))[0]
+
+  it('deletes the photo from the bucket and wipes what the person sent', async () => {
+    const created = await create({ destination: 'link', link: 'https://example.com', message: 'oi' })
+    const key = (await rowOf(created.id))?.photoKey ?? ''
+
+    const response = await remove(created.id, created.token)
+    const row = await rowOf(created.id)
+
+    expect(response.status).toBe(200)
+    expect(await proxy.env.PHOTOS.get(key)).toBeNull()
+    expect(row).toMatchObject({ photoKey: null, link: null, message: null })
+    expect(row?.deletedAt).toBeInstanceOf(Date)
+  })
+
+  it('makes the code, the photo and the panel answer 404', async () => {
+    const created = await create()
+    await remove(created.id, created.token)
+
+    expect((await get(`/api/codes/${created.id}`)).status).toBe(404)
+    expect((await get(`/api/codes/${created.id}/photo`)).status).toBe(404)
+    expect((await get(`/api/codes/${created.id}/panel`, { authorization: `Bearer ${created.token}` })).status).toBe(404)
+  })
+
+  it('keeps the reports of a deleted code', async () => {
+    const created = await create()
+    await app.request(
+      `/api/codes/${created.id}/reports`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'scam' }) },
+      env(),
+    )
+
+    await remove(created.id, created.token)
+
+    expect(await db.select().from(reports).where(eq(reports.codeId, created.id))).toHaveLength(1)
+  })
+
+  it('needs the right token and leaves everything when it is wrong', async () => {
+    const created = await create({ message: 'oi' })
+    const key = (await rowOf(created.id))?.photoKey ?? ''
+
+    expect((await remove(created.id)).status).toBe(401)
+    expect((await remove(created.id, 'wrong')).status).toBe(401)
+    expect(await proxy.env.PHOTOS.get(key)).not.toBeNull()
+    expect((await rowOf(created.id))?.message).toBe('oi')
+  })
+
+  it('cannot be done twice', async () => {
+    const created = await create()
+    await remove(created.id, created.token)
+
+    expect((await remove(created.id, created.token)).status).toBe(404)
+  })
+
+  it('keeps the row when the bucket fails, so the person can try again', async () => {
+    const created = await create({ message: 'oi' })
+    const failing = { ...env(), PHOTOS: { delete: async () => Promise.reject(new Error('r2 is down')) } }
+
+    const response = await app.request(
+      `/api/codes/${created.id}`,
+      { method: 'DELETE', headers: { authorization: `Bearer ${created.token}` } },
+      failing as unknown as Env,
+    )
+
+    expect(response.status).toBe(500)
+    expect((await rowOf(created.id))?.deletedAt).toBeNull()
+    expect((await rowOf(created.id))?.message).toBe('oi')
+  })
+})
