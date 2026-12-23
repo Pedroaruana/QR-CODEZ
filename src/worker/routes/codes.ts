@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import type { CodeView, CreateCodeResponse, PanelView } from '../../shared/api'
+import type { CodeView, CreateCodeResponse } from '../../shared/api'
 import {
   DESTINATIONS,
   isHttpLink,
@@ -19,7 +19,6 @@ import { describeError, log } from '../log'
 import { findActiveCode } from '../lib/find-code'
 import { limitBy } from '../middleware/rate-limit'
 import { verifyTurnstile } from '../lib/turnstile'
-import { requireOwner } from '../lib/panel-access'
 import { detectPhoto } from '../lib/photo-file'
 import { stripMetadata } from '../lib/strip-metadata'
 import { hashToken, newId, newToken } from '../lib/token'
@@ -162,23 +161,6 @@ codesRoutes.get('/:id/photo', async c => {
       'cache-control': 'public, max-age=300',
     },
   })
-})
-
-codesRoutes.get('/:id/panel', async c => {
-  const code = await requireOwner(createDb(c.env.DB), c.req.param('id'), c.req.header('authorization'))
-
-  const view: PanelView = {
-    id: code.id,
-    destination: code.destination,
-    link: code.link,
-    message: code.message,
-    createdAt: code.createdAt.toISOString(),
-    expiresAt: code.expiresAt.toISOString(),
-  }
-
-  c.header('cache-control', 'no-store')
-
-  return c.json(view)
 })
 
 const reportBody = z.object({
