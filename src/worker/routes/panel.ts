@@ -4,7 +4,9 @@ import type { PanelView } from '../../shared/api'
 import type { AppEnv } from '../app'
 import { createDb, type Db } from '../db'
 import { codes } from '../db/schema'
+import { eraseCodes } from '../lib/erase-codes'
 import { codeFields } from '../lib/code-fields'
+import { log } from '../log'
 import { requireOwner } from '../lib/panel-access'
 import { readStats } from '../lib/read-stats'
 import { readJson, validate } from '../lib/validate'
@@ -45,4 +47,13 @@ panelRoutes.put('/:id', async c => {
   c.header('cache-control', 'no-store')
 
   return c.json(await panelView(db, updated ?? code))
+})
+
+panelRoutes.delete('/:id', async c => {
+  const code = await requireOwner(createDb(c.env.DB), c.req.param('id'), c.req.header('authorization'))
+
+  await eraseCodes(c.env, [code])
+  log('info', 'code_deleted', { requestId: c.get('requestId'), codeId: code.id })
+
+  return c.json({ status: 'deleted' })
 })
