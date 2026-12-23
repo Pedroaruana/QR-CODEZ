@@ -550,3 +550,93 @@ describe('POST /api/codes/:id/reports', () => {
     expect((await report(created.id, { reason: 'scam' })).status).toBe(201)
   })
 })
+
+describe('PUT /api/codes/:id', () => {
+  const change = (id: string, body: unknown, token?: string) =>
+    app.request(
+      `/api/codes/${id}`,
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: typeof body === 'string' ? body : JSON.stringify(body),
+      },
+      env(),
+    )
+
+  const rowOf = async (id: string) => (await db.select().from(codes).where(eq(codes.id, id)))[0]
+
+  it('changes the destination and the message, and answers with the new panel', async () => {
+    const created = await create({ message: 'antes' })
+    const response = await change(
+      created.id,
+      { destination: 'link', link: 'https://example.com/novo', message: 'depois' },
+      created.token,
+    )
+    const panel = (await response.json()) as PanelView
+
+    expect(response.status).toBe(200)
+    expect(panel).toMatchObject({ destination: 'link', link: 'https://example.com/novo', message: 'depois' })
+
+    const view = (await (await get(`/api/codes/${created.id}`)).json()) as CodeView
+
+    expect(view).toEqual({ id: created.id, destination: 'link', link: 'https://example.com/novo', message: 'depois' })
+  })
+
+  it('forgets the link when it goes back to the photo, and clears an empty message', async () => {
+    const created = await create({ destination: 'link', link: 'https://example.com', message: 'oi' })
+
+    await change(created.id, { destination: 'photo', link: 'https://example.com', message: '' }, created.token)
+
+    expect(await rowOf(created.id)).toMatchObject({ destination: 'photo', link: null, message: null })
+  })
+
+  it('keeps the photo and the token', async () => {
+    const created = await create()
+    const before = await rowOf(created.id)
+
+    await change(created.id, { destination: 'photo', message: 'novo' }, created.token)
+
+    const after = await rowOf(created.id)
+
+    expect(after?.photoKey).toBe(before?.photoKey)
+    expect(after?.tokenHash).toBe(before?.tokenHash)
+  })
+
+  it.each([
+    [{ destination: 'link', link: 'javascript:alert(1)' }],
+    [{ destination: 'link' }],
+    [{ destination: 'video' }],
+    [{ destination: 'photo', message: 'a'.repeat(MAX_MESSAGE + 1) }],
+  ])('refuses %j and keeps what was saved', async body => {
+    const created = await create({ message: 'antes' })
+    const response = await change(created.id, body, created.token)
+
+    expect(response.status).toBe(400)
+    expect((await rowOf(created.id))?.message).toBe('antes')
+  })
+
+  it('refuses a body that is not json', async () => {
+    const created = await create()
+    const response = await change(created.id, 'oi', created.token)
+
+    expect(response.status).toBe(400)
+    expect((await failure(response)).error.code).toBe('invalid_form')
+  })
+
+  it('needs the right token', async () => {
+    const created = await create({ message: 'antes' })
+    const other = await create()
+
+    expect((await change(created.id, { message: 'x' })).status).toBe(401)
+    expect((await change(created.id, { message: 'x' }, 'wrong')).status).toBe(401)
+    expect((await change(created.id, { message: 'x' }, other.token)).status).toBe(401)
+    expect((await rowOf(created.id))?.message).toBe('antes')
+  })
+
+  it('answers 404 for a deleted code', async () => {
+    const created = await create()
+    await db.update(codes).set({ deletedAt: new Date() }).where(eq(codes.id, created.id))
+
+    expect((await change(created.id, { message: 'x' }, created.token)).status).toBe(404)
+  })
+})
