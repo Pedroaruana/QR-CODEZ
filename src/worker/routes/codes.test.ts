@@ -5,7 +5,7 @@ import type { ApiErrorBody, CodeView, CreateCodeResponse, PanelView } from '../.
 import { MAX_MESSAGE, MAX_PHOTO_BYTES, MAX_REPORT_DETAIL } from '../../shared/codes'
 import { createApp } from '../app'
 import { createDb, type Db } from '../db'
-import { codes, reports } from '../db/schema'
+import { codes, reads, reports } from '../db/schema'
 import { openTestEnv } from '../db/test-env'
 import { hashToken } from '../lib/token'
 
@@ -397,6 +397,41 @@ describe('GET /api/codes/:id/panel', () => {
     expect(panel.message).toBe('oi')
     expect(panel.expiresAt).toBe(created.expiresAt)
     expect(response.headers.get('cache-control')).toBe('no-store')
+  })
+
+  describe('reads', () => {
+    const daysAgo = (count: number) => new Date(Date.now() - count * 24 * 60 * 60 * 1000)
+    const day = (date: Date) => date.toISOString().slice(0, 10)
+
+    const panelOf = async (created: CreateCodeResponse) =>
+      (await (await get(`/api/codes/${created.id}/panel`, bearer(created.token))).json()) as PanelView
+
+    it('starts with no reads and seven empty days', async () => {
+      const { reads: stats } = await panelOf(await create())
+
+      expect(stats.total).toBe(0)
+      expect(stats.lastAt).toBeNull()
+      expect(stats.days).toHaveLength(7)
+      expect(stats.days.every(entry => entry.total === 0)).toBe(true)
+      expect(stats.days.at(-1)?.day).toBe(day(new Date()))
+    })
+
+    it('adds up everything, but only lists the last seven days', async () => {
+      const created = await create()
+      const latest = daysAgo(2)
+
+      await db.insert(reads).values([
+        { codeId: created.id, day: day(new Date()), total: 3, lastAt: new Date() },
+        { codeId: created.id, day: day(latest), total: 2, lastAt: latest },
+        { codeId: created.id, day: day(daysAgo(10)), total: 5, lastAt: daysAgo(10) },
+      ])
+
+      const { reads: stats } = await panelOf(created)
+
+      expect(stats.total).toBe(10)
+      expect(new Date(stats.lastAt ?? '').getTime()).toBeGreaterThan(latest.getTime())
+      expect(stats.days.map(entry => entry.total)).toEqual([0, 0, 0, 0, 2, 0, 3])
+    })
   })
 
   it('refuses a request without the token', async () => {

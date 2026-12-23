@@ -19,7 +19,15 @@ export type CodeView = {
   message: string | null
 }
 
+export type ReadStats = {
+  total: number
+  lastAt: string | null
+  // the last seven days, oldest first, with the days nobody opened as 0
+  days: { day: string; total: number }[]
+}
+
 export type PanelView = CodeView & {
   createdAt: string
   expiresAt: string
+  reads: ReadStats
 }
