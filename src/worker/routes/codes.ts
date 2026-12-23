@@ -1,22 +1,15 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { CodeView, CreateCodeResponse } from '../../shared/api'
-import {
-  DESTINATIONS,
-  isHttpLink,
-  MAX_LINK,
-  MAX_MESSAGE,
-  MAX_PHOTO_BYTES,
-  MAX_REPORT_DETAIL,
-  REPORT_REASONS,
-  RETENTION_MONTHS,
-} from '../../shared/codes'
+import { MAX_PHOTO_BYTES, MAX_REPORT_DETAIL, REPORT_REASONS, RETENTION_MONTHS } from '../../shared/codes'
 import type { AppEnv } from '../app'
 import { codes, reports } from '../db/schema'
 import { createDb } from '../db'
 import { AppError } from '../errors'
 import { describeError, log } from '../log'
 import { findActiveCode } from '../lib/find-code'
+import { codeFields } from '../lib/code-fields'
+import { emptyToUndefined, readJson, validate } from '../lib/validate'
 import { limitBy } from '../middleware/rate-limit'
 import { verifyTurnstile } from '../lib/turnstile'
 import { detectPhoto } from '../lib/photo-file'
@@ -25,29 +18,6 @@ import { hashToken, newId, newToken } from '../lib/token'
 
 // the form adds a little to the photo, like the field names
 const FORM_OVERHEAD = 64 * 1024
-
-const emptyToUndefined = (value: unknown) => (value === '' || value === null ? undefined : value)
-
-const fields = z
-  .object({
-    destination: z.preprocess(emptyToUndefined, z.enum(DESTINATIONS).default('photo')),
-    link: z.preprocess(emptyToUndefined, z.string().trim().max(MAX_LINK, 'O link é grande demais.').optional()),
-    message: z.preprocess(
-      emptyToUndefined,
-      z.string().trim().max(MAX_MESSAGE, `O recado passa de ${MAX_MESSAGE} letras.`).optional(),
-    ),
-  })
-  .superRefine((value, context) => {
-    if (value.destination !== 'link') return
-
-    if (!value.link || !isHttpLink(value.link)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['link'],
-        message: 'Coloque um link que comece com http:// ou https://.',
-      })
-    }
-  })
 
 const expiresFrom = (start: Date) => {
   const end = new Date(start)
@@ -89,17 +59,11 @@ codesRoutes.post('/', limitBy('CREATE_LIMITER'), async c => {
 
   if (!clean) throw new AppError(415, 'broken_photo', 'Não deu para ler essa foto. Tente outra.')
 
-  const parsed = fields.safeParse({
+  const { destination, link, message } = validate(codeFields, {
     destination: form.get('destination'),
     link: form.get('link'),
     message: form.get('message'),
   })
-
-  if (!parsed.success) {
-    throw new AppError(400, 'invalid_input', parsed.error.issues[0]?.message ?? 'Algum campo está errado.')
-  }
-
-  const { destination, link, message } = parsed.data
   const id = newId()
   const token = newToken()
   const photoKey = `photos/${id}.${kind.extension}`
@@ -175,21 +139,17 @@ const reportBody = z.object({
 codesRoutes.post('/:id/reports', limitBy('REPORT_LIMITER'), async c => {
   const db = createDb(c.env.DB)
   const code = await findActiveCode(db, c.req.param('id'))
-  const parsed = reportBody.safeParse(await c.req.json().catch(() => null))
-
-  if (!parsed.success) {
-    throw new AppError(400, 'invalid_input', parsed.error.issues[0]?.message ?? 'Algum campo está errado.')
-  }
+  const { reason, detail } = validate(reportBody, await readJson(c))
 
   await db.insert(reports).values({
     id: crypto.randomUUID(),
     codeId: code.id,
-    reason: parsed.data.reason,
-    detail: parsed.data.detail ?? null,
+    reason,
+    detail: detail ?? null,
     createdAt: new Date(),
   })
 
-  log('info', 'report_received', { requestId: c.get('requestId'), codeId: code.id, reason: parsed.data.reason })
+  log('info', 'report_received', { requestId: c.get('requestId'), codeId: code.id, reason })
 
   return c.json({ status: 'received' }, 201)
 })
