@@ -1,37 +1,18 @@
 import { useMemo, useState, type ChangeEvent } from 'react'
+import { Link } from 'react-router'
 import { CodeCanvas } from '../components/code/code-canvas'
 import { CodeOptions, type ColorChoice } from '../components/code/code-options'
 import { readSquarePixels } from '../lib/photo/read-pixels'
 import { downloadCode } from '../lib/qr/download'
-import { createMatrix } from '../lib/qr/matrix'
-import { DEFAULT_PALETTE, PALETTES, paletteFromPixels } from '../lib/qr/palette'
-import { renderCode, type PhotoPixels, type Shape } from '../lib/qr/render'
+import { buildImage } from '../lib/qr/build-image'
+import { paletteFromPixels } from '../lib/qr/palette'
+import type { PhotoPixels, Shape } from '../lib/qr/render'
 import { usePageTitle } from '../lib/use-page-title'
+import type { PrintState } from './print'
 
 const MAX_LENGTH = 500
 const PREVIEW_SCALE = 12
 const DOWNLOAD_SCALE = 40
-
-type CodeSettings = {
-  link: string
-  shape: Shape
-  color: ColorChoice
-  photo: PhotoPixels | null
-}
-
-const buildImage = ({ link, shape, color, photo }: CodeSettings, scale: number) => {
-  if (!link) return null
-
-  const fromPhoto = color === 'photo' && photo
-  const palette = fromPhoto ? paletteFromPixels(photo.data) : color === 'photo' ? DEFAULT_PALETTE : PALETTES[color]
-
-  try {
-    return renderCode(createMatrix(link), { shape, scale, palette, photo: fromPhoto ? photo : undefined })
-  } catch (error) {
-    console.error('could not build the code', error)
-    return null
-  }
-}
 
 export const Ready = () => {
   usePageTitle('Criar código')
@@ -39,6 +20,7 @@ export const Ready = () => {
   const [shape, setShape] = useState<Shape>('square')
   const [color, setColor] = useState<ColorChoice>('ink')
   const [photo, setPhoto] = useState<PhotoPixels | null>(null)
+  const [file, setFile] = useState<File | null>(null)
   const [message, setMessage] = useState('')
 
   const settings = useMemo(() => ({ link: link.trim(), shape, color, photo }), [link, shape, color, photo])
@@ -53,6 +35,7 @@ export const Ready = () => {
 
     try {
       setPhoto(await readSquarePixels(file, 64))
+      setFile(file)
       setColor('photo')
       setMessage('')
     } catch (error) {
@@ -105,6 +88,13 @@ export const Ready = () => {
         >
           Baixar PNG
         </button>
+        <Link
+          to="/cartao"
+          state={{ link: link.trim(), shape, color, file } satisfies PrintState}
+          className="mt-6 inline-block border-b border-line pb-0.5 text-sm text-muted hover:border-accent hover:text-ink"
+        >
+          Cartão, story ou adesivo
+        </Link>
       </div>
       <div className="flex justify-center">
         {image ? (
