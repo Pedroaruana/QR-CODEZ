@@ -69,5 +69,6 @@ describe('deleteExpired', () => {
 
     expect(await deleteExpired(proxy.env, NOW)).toBe(120)
     expect((await rowOf(ids[119] ?? ''))?.photoKey).toBeNull()
-  })
+    // 120 inserts take about 3s alone and pass the default 5s when every test file runs at once
+  }, 30_000)
 })
