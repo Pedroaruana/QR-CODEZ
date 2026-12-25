@@ -35,6 +35,9 @@ export type Scene = {
   setCode: (matrix: Matrix) => void
   setCodeStyle: (style: CodeStyle) => void
   toggleCode: (point?: [number, number]) => void
+  showCode: (show: boolean) => void
+  // how much depth and movement the photo has, from 0 to 1, changes are eased
+  setStage: (depth: number, life: number) => void
   setView: (yaw: number, pitch: number) => void
   view: () => { yaw: number; pitch: number }
   dispose: () => void
@@ -42,6 +45,8 @@ export type Scene = {
 
 const smooth = (v: number) => v * v * (3 - 2 * v)
 const toUnit = (color: readonly number[]) => color.map(v => v / 255) as [number, number, number]
+
+export const supportsWebgl = () => Boolean(document.createElement('canvas').getContext('webgl2'))
 
 export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scene | null => {
   const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: true })
@@ -79,6 +84,8 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
   let last = performance.now()
   let frame = 0
   let pointer: [number, number] = [0, 0]
+  let stageTarget: [number, number] = [1, 1]
+  let [depth, life] = stageTarget
   const view = { yaw: 0, pitch: 0.06 }
   const camera = { yaw: 0, pitch: 0.06, x: 0, y: 0 }
 
@@ -172,10 +179,10 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     gl.uniform1i(photoProgram.uniform('uColumns'), columns)
     gl.uniform1f(photoProgram.uniform('uFlip'), flip)
     gl.uniform1f(photoProgram.uniform('uBirth'), birth)
-    gl.uniform1f(photoProgram.uniform('uYaw'), camera.yaw * 0.6 * rest)
-    gl.uniform1f(photoProgram.uniform('uPitch'), camera.pitch * 0.6 * rest)
+    gl.uniform1f(photoProgram.uniform('uYaw'), camera.yaw * 0.6 * rest * depth)
+    gl.uniform1f(photoProgram.uniform('uPitch'), camera.pitch * 0.6 * rest * depth)
     gl.uniform1f(photoProgram.uniform('uZoom'), 0.9 + 0.1 * eased)
-    gl.uniform1f(photoProgram.uniform('uDrop'), reducedMotion ? 0 : -Math.sin(time * 0.7) * 0.012 * rest)
+    gl.uniform1f(photoProgram.uniform('uDrop'), reducedMotion ? 0 : -Math.sin(time * 0.7) * 0.012 * rest * life)
 
     const viewX = -camera.yaw * 0.36
     const viewY = (camera.pitch - 0.06) * 0.36
@@ -184,15 +191,18 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     gl.uniform1i(photoProgram.uniform('uDepth'), 2)
     gl.uniform1i(photoProgram.uniform('uLife'), 3)
     gl.uniform1f(photoProgram.uniform('uTime'), time)
-    gl.uniform1f(photoProgram.uniform('uMotion'), reducedMotion ? 0 : 1)
+    gl.uniform1f(photoProgram.uniform('uMotion'), reducedMotion ? 0 : life)
     gl.uniform1i(photoProgram.uniform('uMask'), 4)
     gl.uniform1i(photoProgram.uniform('uPlate'), 5)
-    gl.uniform1f(photoProgram.uniform('uCutout'), cutout ? smooth(cutoutAmount) : 0)
+    gl.uniform1f(photoProgram.uniform('uCutout'), cutout ? smooth(cutoutAmount) * depth : 0)
     gl.uniform2f(photoProgram.uniform('uBase'), ...(cutout?.anchor ?? [0.5, 0.5]))
-    gl.uniform1f(photoProgram.uniform('uBlend'), smooth(blend))
+    gl.uniform1f(photoProgram.uniform('uBlend'), smooth(blend) * depth)
     gl.uniform2f(photoProgram.uniform('uBody'), ...body)
-    gl.uniform2f(photoProgram.uniform('uView'), (viewX / tooFar) * rest, (viewY / tooFar) * rest)
-    gl.uniform1f(photoProgram.uniform('uPulse'), reducedMotion ? 0.08 : (0.07 + Math.sin(time * 1.1) * 0.05) * rest)
+    gl.uniform2f(photoProgram.uniform('uView'), (viewX / tooFar) * rest * depth, (viewY / tooFar) * rest * depth)
+    gl.uniform1f(
+      photoProgram.uniform('uPulse'),
+      (reducedMotion ? 0.08 : (0.07 + Math.sin(time * 1.1) * 0.05) * rest) * depth,
+    )
     gl.uniform2f(photoProgram.uniform('uLightDir'), -0.8 + camera.x * 0.5, -0.6 - camera.y * 0.3)
     applyColors(photoProgram)
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, columns * columns)
@@ -206,12 +216,12 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     gl.uniform2f(leafProgram.uniform('uHalf'), ...half)
     gl.uniform1f(leafProgram.uniform('uTime'), time)
     gl.uniform1f(leafProgram.uniform('uPoint'), (dpr * rect.width) / 560)
-    gl.uniform1f(leafProgram.uniform('uYaw'), camera.yaw * 0.6 * rest)
-    gl.uniform1f(leafProgram.uniform('uPitch'), camera.pitch * 0.6 * rest)
+    gl.uniform1f(leafProgram.uniform('uYaw'), camera.yaw * 0.6 * rest * depth)
+    gl.uniform1f(leafProgram.uniform('uPitch'), camera.pitch * 0.6 * rest * depth)
     gl.uniform1f(leafProgram.uniform('uZoom'), 0.9 + 0.1 * eased)
-    gl.uniform1f(leafProgram.uniform('uDrop'), -Math.sin(time * 0.7) * 0.012 * rest)
-    gl.uniform1f(leafProgram.uniform('uCutout'), cutout ? smooth(cutoutAmount) : 0)
-    gl.uniform1f(leafProgram.uniform('uFade'), Math.max(0, 1 - eased * 3) * birth)
+    gl.uniform1f(leafProgram.uniform('uDrop'), -Math.sin(time * 0.7) * 0.012 * rest * life)
+    gl.uniform1f(leafProgram.uniform('uCutout'), cutout ? smooth(cutoutAmount) * depth : 0)
+    gl.uniform1f(leafProgram.uniform('uFade'), Math.max(0, 1 - eased * 3) * birth * life)
     gl.uniform1i(leafProgram.uniform('uPhoto'), 0)
     gl.uniform1i(leafProgram.uniform('uDepth'), 2)
     gl.uniform1i(leafProgram.uniform('uMask'), 4)
@@ -236,8 +246,12 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
     camera.x += (pointer[0] - camera.x) * ease
     camera.y += (pointer[1] - camera.y) * ease
 
-    const swayX = reducedMotion ? 0 : Math.sin(time * 0.95) * 0.24
-    const swayY = reducedMotion ? 0 : Math.cos(time * 0.7) * 0.1
+    const settle = reducedMotion ? 1 : 1 - Math.exp(-dt * 3)
+    depth += (stageTarget[0] - depth) * settle
+    life += (stageTarget[1] - life) * settle
+
+    const swayX = reducedMotion ? 0 : Math.sin(time * 0.95) * 0.24 * depth
+    const swayY = reducedMotion ? 0 : Math.cos(time * 0.7) * 0.1 * depth
 
     camera.yaw += (view.yaw + swayX + camera.x * 0.22 - camera.yaw) * ease
     camera.pitch += (view.pitch + swayY - camera.y * 0.13 - camera.pitch) * ease
@@ -331,6 +345,12 @@ export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scen
       if (!hasPhoto || !grid) return
       if (flip === 0 || flip === 1) origin = point
       flipTarget = flipTarget === 0 ? 1 : 0
+    },
+    showCode: show => {
+      if (hasPhoto && grid) flipTarget = show ? 1 : 0
+    },
+    setStage: (nextDepth, nextLife) => {
+      stageTarget = [nextDepth, nextLife]
     },
     setView: (yaw, pitch) => {
       view.yaw = Math.min(0.32, Math.max(-0.32, yaw))

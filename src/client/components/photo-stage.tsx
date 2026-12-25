@@ -2,12 +2,10 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'rea
 import { PhotoError, preparePhoto } from '../lib/photo/prepare'
 import { usePhotoPipeline } from '../lib/photo/use-photo-pipeline'
 import { createMatrix } from '../lib/qr/matrix'
-import { createScene, type Scene } from '../lib/scene/scene'
+import { createScene, supportsWebgl, type Scene } from '../lib/scene/scene'
 import { useFileDrop } from '../lib/use-file-drop'
 import { PhotoPicker } from './photo-picker'
 import { PrepareProgress } from './prepare-progress'
-
-const supportsWebgl = () => Boolean(document.createElement('canvas').getContext('webgl2'))
 
 type PhotoStageProps = {
   codeText: string
