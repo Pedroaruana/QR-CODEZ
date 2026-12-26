@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Link, useLocation } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import type { ColorChoice } from '../components/code/code-options'
 import { readSquarePixels } from '../lib/photo/read-pixels'
 import { drawPiece, FONTS, FORMATS, type PieceFormat } from '../lib/print/draw'
@@ -12,7 +12,8 @@ export type PrintState = {
   link: string
   shape: Shape
   color: ColorChoice
-  file: File | null
+  // a data url and not a file, a file in the browser history loses the whole entry when going back
+  photo: string | null
 }
 
 type Photo = { bitmap: ImageBitmap; pixels: PhotoPixels }
@@ -22,15 +23,18 @@ const MAX_PHRASE = 40
 
 const inputClass = 'w-full border-b border-line bg-transparent py-2 outline-none focus:border-accent'
 const labelClass = 'mt-6 mb-2 block font-mono text-xs text-muted'
+const backClass = 'mt-6 block w-fit border-b border-line pb-0.5 text-sm text-muted hover:border-accent hover:text-ink'
 
 export const Print = () => {
   usePageTitle('Cartão, story e adesivo')
   const state = useLocation().state as PrintState | null
+  const navigate = useNavigate()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [format, setFormat] = useState<PieceFormat>('card')
   const [phrase, setPhrase] = useState('Aponte a câmera.')
   const [link, setLink] = useState(() => state?.link || window.location.origin)
-  const [file, setFile] = useState(state?.file ?? null)
+  // the data url that came from the code screen, or the file chosen here
+  const [source, setSource] = useState<Blob | string | null>(state?.photo ?? null)
   const [photo, setPhoto] = useState<Photo | null>(null)
   const [error, setError] = useState('')
 
@@ -39,11 +43,15 @@ export const Print = () => {
   const color = state?.color ?? 'photo'
 
   useEffect(() => {
-    if (!file) return
+    if (!source) return
 
     let active = true
+    const blob = typeof source === 'string' ? fetch(source).then(response => response.blob()) : Promise.resolve(source)
 
-    Promise.all([createImageBitmap(file, { imageOrientation: 'from-image' }), readSquarePixels(file, 64)])
+    blob
+      .then(file =>
+        Promise.all([createImageBitmap(file, { imageOrientation: 'from-image' }), readSquarePixels(file, 64)]),
+      )
       .then(([bitmap, pixels]) => {
         if (!active) return
 
@@ -58,7 +66,7 @@ export const Print = () => {
     return () => {
       active = false
     }
-  }, [file])
+  }, [source])
 
   const pixels = photo?.pixels ?? null
   const code = useMemo(() => {
@@ -100,7 +108,7 @@ export const Print = () => {
     if (!chosen) return
     if (!chosen.type.startsWith('image/')) return setError('Esse arquivo não é uma imagem.')
 
-    setFile(chosen)
+    setSource(chosen)
   }
 
   return (
@@ -145,7 +153,7 @@ export const Print = () => {
           className={`${inputClass} font-mono text-sm`}
         />
         <label htmlFor="photo" className={labelClass}>
-          {file ? 'Trocar a foto' : 'Foto'}
+          {source ? 'Trocar a foto' : 'Foto'}
         </label>
         <input
           id="photo"
@@ -165,12 +173,16 @@ export const Print = () => {
         >
           Baixar PNG
         </button>
-        <Link
-          to="/codigo"
-          className="mt-6 inline-block border-b border-line pb-0.5 text-sm text-muted hover:border-accent hover:text-ink"
-        >
-          Voltar ao código
-        </Link>
+        {/* going back in history keeps the code that was just created on the screen */}
+        {state ? (
+          <button type="button" onClick={() => navigate(-1)} className={backClass}>
+            Voltar ao código
+          </button>
+        ) : (
+          <Link to="/codigo" className={backClass}>
+            Criar um código
+          </Link>
+        )}
       </div>
       <div className="flex justify-center">
         <canvas
