@@ -1,108 +1,16 @@
-import { useMemo, useState, type ChangeEvent } from 'react'
-import { Link } from 'react-router'
-import { CodeCanvas } from '../components/code/code-canvas'
-import { CodeOptions, type ColorChoice } from '../components/code/code-options'
-import { readSquarePixels } from '../lib/photo/read-pixels'
-import { downloadCode } from '../lib/qr/download'
-import { buildImage } from '../lib/qr/build-image'
-import { paletteFromPixels } from '../lib/qr/palette'
-import type { PhotoPixels, Shape } from '../lib/qr/render'
+import { useLocation, useNavigate } from 'react-router'
+import { CodeReady } from '../components/create/code-ready'
+import { CreateForm } from '../components/create/create-form'
+import type { CreatedCode } from '../lib/codes/create'
 import { usePageTitle } from '../lib/use-page-title'
-import type { PrintState } from './print'
-
-const MAX_LENGTH = 500
-const PREVIEW_SCALE = 12
-const DOWNLOAD_SCALE = 40
 
 export const Ready = () => {
   usePageTitle('Criar código')
-  const [link, setLink] = useState(() => window.location.origin)
-  const [shape, setShape] = useState<Shape>('square')
-  const [color, setColor] = useState<ColorChoice>('ink')
-  const [photo, setPhoto] = useState<PhotoPixels | null>(null)
-  const [file, setFile] = useState<File | null>(null)
-  const [message, setMessage] = useState('')
+  const navigate = useNavigate()
+  // the result stays in the history entry, so coming back from the panel or the card does not lose the secret link
+  const result = useLocation().state as CreatedCode | null
 
-  const settings = useMemo(() => ({ link: link.trim(), shape, color, photo }), [link, shape, color, photo])
-  const image = useMemo(() => buildImage(settings, PREVIEW_SCALE), [settings])
-  const photoColor = useMemo(() => (photo ? `rgb(${paletteFromPixels(photo.data).dark.join(' ')})` : null), [photo])
+  if (result) return <CodeReady result={result} onRestart={() => void navigate('/codigo')} />
 
-  const choosePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-
-    if (!file) return
-    if (!file.type.startsWith('image/')) return setMessage('Esse arquivo não é uma imagem.')
-
-    try {
-      setPhoto(await readSquarePixels(file, 64))
-      setFile(file)
-      setColor('photo')
-      setMessage('')
-    } catch (error) {
-      console.error('could not read the photo', error)
-      setMessage('Não deu para abrir essa imagem. Tente JPG, PNG ou WebP.')
-    }
-  }
-
-  const download = () => {
-    const file = buildImage(settings, DOWNLOAD_SCALE)
-
-    if (file) downloadCode(file, 'qr-codez.png')
-  }
-
-  return (
-    <section className="grid min-h-screen items-center gap-10 px-10 pt-28 pb-16 lg:grid-cols-2">
-      <div className="max-w-155">
-        <h1 className="mb-8 text-[clamp(34px,4.4vw,68px)] leading-[0.98] font-medium tracking-tight">O seu código.</h1>
-        <label htmlFor="link" className="mb-2 block font-mono text-xs text-muted">
-          Link que o código abre
-        </label>
-        <input
-          id="link"
-          type="url"
-          value={link}
-          maxLength={MAX_LENGTH}
-          placeholder="https://"
-          onChange={event => setLink(event.target.value)}
-          className="w-full border-b border-line bg-transparent py-2 font-mono text-sm outline-none focus:border-accent"
-        />
-        <label htmlFor="photo" className="mt-6 mb-2 block font-mono text-xs text-muted">
-          Usar as cores de uma foto
-        </label>
-        <input
-          id="photo"
-          type="file"
-          accept="image/*"
-          onChange={choosePhoto}
-          className="w-full text-sm text-muted file:mr-4 file:rounded-xs file:border file:border-solid file:border-line file:bg-transparent file:px-4 file:py-2.5 file:text-ink hover:file:border-accent"
-        />
-        <p role="status" className="mt-3 text-sm text-muted">
-          {message}
-        </p>
-        <CodeOptions shape={shape} color={color} photoColor={photoColor} onShape={setShape} onColor={setColor} />
-        <button
-          type="button"
-          onClick={download}
-          disabled={!image}
-          className="mt-8 min-h-14 w-full rounded-xs bg-ink text-[17px] font-medium text-night hover:bg-white disabled:opacity-40"
-        >
-          Baixar PNG
-        </button>
-        <Link
-          to="/cartao"
-          state={{ link: link.trim(), shape, color, file } satisfies PrintState}
-          className="mt-6 inline-block border-b border-line pb-0.5 text-sm text-muted hover:border-accent hover:text-ink"
-        >
-          Cartão, story ou adesivo
-        </Link>
-      </div>
-      <div className="flex justify-center">
-        {image ? (
-          <CodeCanvas image={image} label={`QR code que abre ${link}`} />
-        ) : (
-          <p className="text-muted">Digite um link para ver o código.</p>
-        )}
-      </div>
-    </section>
-  )
+  return <CreateForm onCreated={state => void navigate('/codigo', { replace: true, state })} />
 }
