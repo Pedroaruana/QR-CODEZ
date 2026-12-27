@@ -46,7 +46,9 @@ export type Scene = {
 const smooth = (v: number) => v * v * (3 - 2 * v)
 const toUnit = (color: readonly number[]) => color.map(v => v / 255) as [number, number, number]
 
-export const supportsWebgl = () => Boolean(document.createElement('canvas').getContext('webgl2'))
+// while the html is written at build time there is no browser to ask, so the page is written as if it could
+export const supportsWebgl = () =>
+  typeof document === 'undefined' || Boolean(document.createElement('canvas').getContext('webgl2'))
 
 export const createScene = (canvas: HTMLCanvasElement, stage: HTMLElement): Scene | null => {
   const gl = canvas.getContext('webgl2', { antialias: true, premultipliedAlpha: true })
