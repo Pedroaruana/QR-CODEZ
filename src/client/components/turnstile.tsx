@@ -50,7 +50,7 @@ const load = () => {
 // onToken gets null when the answer expires or fails, it has to be a stable function
 export const Turnstile = ({ onToken }: { onToken: (token: string | null) => void }) => {
   const ref = useRef<HTMLDivElement>(null)
-  const [failed, setFailed] = useState(!SITE_KEY)
+  const [failed, setFailed] = useState(() => typeof window !== 'undefined' && !SITE_KEY)
 
   useEffect(() => {
     const element = ref.current

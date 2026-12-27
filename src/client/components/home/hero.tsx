@@ -28,7 +28,8 @@ export const Hero = () => (
       </div>
     </div>
     <div className="flex justify-center lg:self-center">
-      <PhotoStage codeText={window.location.origin} />
+      {/* there is no window while the page is written at build time */}
+      <PhotoStage codeText={typeof window === 'undefined' ? '' : window.location.origin} />
     </div>
   </section>
 )

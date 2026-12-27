@@ -4,6 +4,9 @@ import { Link } from 'react-router'
 const STORAGE_KEY = 'cookie-notice-seen'
 
 const wasSeen = () => {
+  // not part of the html written at build time, or it would flash for who already closed it
+  if (typeof window === 'undefined') return true
+
   try {
     return localStorage.getItem(STORAGE_KEY) === 'yes'
   } catch {
