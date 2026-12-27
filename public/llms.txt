@@ -1,0 +1,23 @@
+# QR-CODEZ
+
+> Site em português que transforma uma foto em uma imagem com profundidade e movimento e depois em um QR code nas cores da foto. Grátis, sem cadastro, projeto de portfólio de código aberto (licença MIT).
+
+Como usar: a pessoa escolhe uma foto, decide se o código abre a foto com um recado ou um link, e recebe o código para baixar. Junto vem um link secreto do painel, onde ela vê quantas vezes o código foi aberto, troca o destino sem imprimir de novo ou apaga tudo. As fotos são guardadas por 12 meses.
+
+O efeito 3D é calculado no aparelho da pessoa. A foto só é enviada quando ela pede um código. O contador guarda a quantidade de aberturas por dia e a hora da última, nada sobre quem abriu.
+
+## Páginas
+
+- [Início](/): o que é, onde usar, como imprimir e perguntas frequentes
+- [Como funciona](/como-funciona): as quatro etapas, da foto ao código
+- [Criar código](/codigo): criar um código a partir de uma foto
+
+## Regras
+
+- [Termos de uso](/termos)
+- [Política de privacidade](/privacidade)
+- [Cookies](/cookies)
+
+## Código fonte
+
+- [Repositório no GitHub](https://github.com/Pedroaruana/QR-CODEZ)

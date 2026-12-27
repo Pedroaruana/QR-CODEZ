@@ -9,6 +9,12 @@ import { describeError, log } from '../log'
 // this is the address inside the printed code, so the worker answers before the site loads
 export const scan = new Hono<AppEnv>()
 
+// these are people's photos, search engines should not list them
+scan.use(async (c, next) => {
+  await next()
+  c.header('x-robots-tag', 'noindex')
+})
+
 scan.get('/:id', async c => {
   const db = createDb(c.env.DB)
   const code = await getActiveCode(db, c.req.param('id'))

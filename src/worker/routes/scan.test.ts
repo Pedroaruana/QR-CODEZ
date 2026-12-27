@@ -152,3 +152,13 @@ describe('counting reads', () => {
     logged.mockRestore()
   })
 })
+
+describe('search engines', () => {
+  it('are told not to list the photo pages, nor what is under them', async () => {
+    await insert('noindex001')
+
+    for (const path of ['/f/noindex001', '/f/noindex001/denunciar', '/f/nothinghere']) {
+      expect((await open(path)).headers.get('x-robots-tag')).toBe('noindex')
+    }
+  })
+})
