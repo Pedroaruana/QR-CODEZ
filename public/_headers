@@ -1,0 +1,3 @@
+# the panel is private, so it stays out of search even if someone shares its address
+/painel/*
+  X-Robots-Tag: noindex
